@@ -542,9 +542,11 @@ const render = safe(async () => {
   if (!state.token) { document.body.classList.remove('desk'); return renderLogin(); }
   if (state.user.mustChange) { document.body.classList.remove('desk'); return renderPinChange(); }
   document.body.classList.toggle('desk', state.user.role === 'admin' && isDesk());
-  await checkNotes(); // la popup elle-même n'est pas attendue
-  if (state.user.role === 'driver') return renderDriver();
+  // rappels et écran chargés en parallèle (pas l'un après l'autre)
+  const notes = checkNotes();
+  if (state.user.role === 'driver') { await notes; return renderDriver(); }
   renderTabs();
+  notes.then(() => state.user && renderTabs());
   await { home: isDesk() ? renderHomeDesk : renderHome, budget: renderBudget, taxis: renderTaxis, drivers: renderDrivers, app: renderApp }[state.tab]();
 });
 matchMedia('(min-width: 960px)').addEventListener('change', render);
