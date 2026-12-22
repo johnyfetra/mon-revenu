@@ -11,6 +11,7 @@ const prevMonth = (m) => { const [y, mo] = m.split('-').map(Number); const d = n
 
 // Icônes au trait, dessinées pour l'app (grille 24).
 const ICONS = {
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>',
   home: '<path d="M3 20h18M6 17v-5M11 17V6M16 17v-8M20 17V4"/>',
   budget: '<rect x="3" y="6" width="18" height="13"/><path d="M3 10h18M15 15h3M7 3h10"/>',
@@ -399,7 +400,7 @@ function vehicleDetail(v) {
     ${v.maint.length ? `<small class="mute">Total ${money(v.maint.reduce((t, m) => t + m.cost, 0))} · ma part ${money(v.maint.reduce((t, m) => t + ownerPart(m), 0))}</small>` : ''}
     <div class="bar">${v.type === 'moto' ? `<button class="ghost" data-mf="vidange">${icon('drop')} Vidange faite</button>` : ''}<button class="ghost" data-mf="piece">${icon('plus')} Pièce / réparation</button></div>
     ${v.maint.map((m) => maintRow(m, true)).join('') || empty('Aucun entretien noté.')}
-    <h2>Versements <span>${v.payments.length}</span></h2>${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div>${payStat(p)}<span class="num">${money(p.amount)}</span><button class="del" data-p="${p.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucun versement.')}
+    <h2>Versements <span>${v.payments.length}</span></h2>${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div>${payStat(p)}<span class="num">${money(p.amount)}</span>${p.confirmed === 1 ? '' : `<button class="del" data-pe="${p.id}" aria-label="Modifier">${icon('edit')}</button>`}<button class="del" data-p="${p.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucun versement.')}
     <button class="ghost danger" id="delV" style="margin-top:12px">Supprimer ce taxi</button>`);
   const reload = async () => { const all = await api('/vehicles'); render(); vehicleDetail(all.find((x) => x.id === v.id)); };
   $('#edit').onclick = () => vehicleForm(v);
@@ -408,7 +409,13 @@ function vehicleDetail(v) {
     async (d) => { await api('/vehicles/' + v.id, { method: 'PUT', body: d }); reload(); }));
   $('#delV').onclick = safe(async () => { if (!(await ask('Supprimer ce taxi ?', 'Le véhicule, ses versements et son historique de vidange seront effacés.'))) return; await api('/vehicles/' + v.id, { method: 'DELETE' }); closeSheet(); render(); });
   $('.sheet-body').addEventListener('click', safe(async (e) => {
-    const b = e.target.closest('[data-p],[data-mf],[data-md],[data-mc]'); if (!b) return;
+    const b = e.target.closest('[data-p],[data-pe],[data-mf],[data-md],[data-mc]'); if (!b) return;
+    if (b.dataset.pe) {
+      const p = v.payments.find((x) => x.id == b.dataset.pe);
+      return sheet(`<form><h1>Modifier le versement</h1>${numField('Montant', 'amount', `required value="${p.amount}"`)}${field('Date', 'date', `type="date" required value="${p.date}"`)}
+        <small class="mute">Modifiable tant que le conducteur ne l’a pas confirmé. Il devra le vérifier à nouveau.</small><button class="full">Enregistrer</button></form>`,
+      async (d) => { await api('/payments/' + p.id, { method: 'PUT', body: d }); toast('Versement modifié'); reload(); });
+    }
     if (b.dataset.mf) return maintForm(v, b.dataset.mf, reload);
     if (b.dataset.mc) { await api(`/maint/${b.dataset.mc}/confirm`, { body: { ok: b.dataset.ok === '1' } }); toast(b.dataset.ok === '1' ? 'Entretien validé' : 'Entretien refusé'); return reload(); }
     if (b.dataset.md) { if (await ask('Supprimer cet entretien ?', 'Sa dépense et son effet sur ce que doit le conducteur seront retirés.')) { await api('/maint/' + b.dataset.md, { method: 'DELETE' }); reload(); } return; }

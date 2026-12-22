@@ -236,6 +236,14 @@ A.post('/vehicles/:id/payments', async (req, res) => {
   if (!isDate(date) || !(amount > 0)) return bad(res, 'Date et montant requis');
   res.json(await one('INSERT INTO payments (vehicle_id,date,amount,note) VALUES (?,?,?,?) RETURNING *', int(req.params.id), date, amount, req.body.note || ''));
 });
+// Modifiable tant que le conducteur ne l'a pas confirmé ; s'il l'avait contesté, il doit le revérifier.
+A.put('/payments/:id', async (req, res) => {
+  const date = req.body.date, amount = int(req.body.amount);
+  if (!isDate(date || '') || !(amount > 0)) return bad(res, 'Date et montant requis');
+  const p = await one('UPDATE payments SET date=?, amount=?, confirmed=NULL WHERE id=? AND confirmed IS DISTINCT FROM 1 RETURNING id', date, amount, int(req.params.id));
+  if (!p) return bad(res, 'Versement déjà confirmé par le conducteur : il ne peut plus être modifié', 409);
+  res.json({ ok: true });
+});
 A.delete('/payments/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM payments WHERE id=?', int(req.params.id))) }));
 
 // Entretien : vidange, pièce ou réparation. owner_share = % payé par le propriétaire (50 = moitié-moitié).
