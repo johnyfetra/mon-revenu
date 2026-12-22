@@ -42,3 +42,19 @@ test('vidange: date prochaine et alerte à 3 jours', () => {
   assert.equal(o.byDays, true);
   assert.equal(vehicleStatus(v, [], '2026-12-24').oil.daysLeft, -2);
 });
+
+test('entretien partagé : vidange 50/50 payée par le conducteur, pièce payée par moi', () => {
+  const v = { type: 'moto', start_date: '2026-12-01', weekly_amount: 70000 };
+  const pay = [{ date: '2026-12-05', amount: 40000 }];
+  // 7 jours = 70 000 dû ; vidange 20 000 payée par le conducteur, partagée 50/50 -> 10 000 déduits
+  let s = vehicleStatus(v, pay, '2026-12-07', [{ cost: 20000, owner_share: 50, paid_by: 'driver' }]);
+  assert.equal(s.due, 70000);
+  assert.equal(s.paid, 50000);
+  assert.equal(s.balance, -20000);
+  // pièce 30 000 payée par moi, conducteur 100 % -> il doit 30 000 de plus
+  s = vehicleStatus(v, pay, '2026-12-07', [{ cost: 30000, owner_share: 0, paid_by: 'owner' }]);
+  assert.equal(s.due, 100000);
+  // déclarée par le conducteur, pas encore validée -> rien
+  s = vehicleStatus(v, pay, '2026-12-07', [{ cost: 20000, owner_share: 50, paid_by: 'driver', by_driver: 1, confirmed: null }]);
+  assert.equal(s.paid, 40000);
+});

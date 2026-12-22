@@ -5,11 +5,29 @@ export const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) 
 export const addDays = (d, n) => new Date(Date.parse(d) + n * DAY).toISOString().slice(0, 10);
 const sum = (xs) => xs.reduce((s, x) => s + x.amount, 0);
 
-// Dû = versement semaine proratisé par jour depuis la date de début (jour inclus).
-export function vehicleStatus(v, payments, today) {
+// Part du propriétaire dans un entretien (owner_share en %), arrondie à l'ariary.
+export const ownerPart = (m) => Math.round((m.cost * m.owner_share) / 100);
+// Entretien partagé :
+// - payé par le conducteur : la part du propriétaire est déduite de ce que le conducteur doit (crédit) ;
+// - payé par le propriétaire : la part du conducteur s'ajoute à ce qu'il doit.
+// Un coût déclaré par le conducteur ne compte qu'une fois validé par l'admin.
+export function maintBalance(maint) {
+  let credit = 0, owed = 0;
+  for (const m of maint) {
+    if (!m.cost) continue;
+    if (m.paid_by === 'driver') { if (!m.by_driver || m.confirmed === 1) credit += ownerPart(m); }
+    else owed += m.cost - ownerPart(m);
+  }
+  return { credit, owed };
+}
+
+// Dû = versement semaine proratisé par jour depuis la date de début (jour inclus) + part conducteur des entretiens.
+export function vehicleStatus(v, payments, today, maint = []) {
   const days = Math.max(0, daysBetween(v.start_date, today) + 1);
-  const due = Math.round((v.weekly_amount * days) / 7);
-  const paid = sum(payments);
+  const rent = Math.round((v.weekly_amount * days) / 7);
+  const { credit, owed } = maintBalance(maint);
+  const due = rent + owed;
+  const paid = sum(payments) + credit;
   const balance = paid - due; // >= 0 : à jour / avance
   const daily = v.weekly_amount / 7;
   const lateDays = balance < 0 && daily > 0 ? Math.ceil(-balance / daily) : 0;
@@ -31,7 +49,7 @@ export function vehicleStatus(v, payments, today) {
       daysLeft: byDate ? v.oil_interval_days - daysSince : null, // < 0 : date dépassée
     };
   }
-  return { days, due, paid, balance, lateDays, lastPayment, score, oil };
+  return { days, rent, due, paid, balance, lateDays, lastPayment, score, oil, maintCredit: credit, maintOwed: owed };
 }
 
 // level : ok | attention (projection > 80% revenu) | lourd (projection > revenu ou déjà dépassé)

@@ -350,17 +350,53 @@ const FREQ = [[0, 'Pas de rappel date'], [14, '2 semaines'], [21, '3 semaines'],
 const oilFreq = (cur) => (FREQ.some(([d]) => d === cur) ? FREQ : [...FREQ, [cur, `${cur} jours`]]).map(([d, l]) => `<option value="${d}" ${d === cur ? 'selected' : ''}>${l}</option>`).join('');
 const oilDate = (v, o) => o.nextDate ? `<div class="row">${icon('drop')}<div class="grow">Prochaine date <b class="num ${o.daysLeft <= 0 ? 'bad' : o.byDays ? 'warn' : ''}">${fdate(o.nextDate)}</b><small>${o.daysLeft > 0 ? `dans ${o.daysLeft} j` : o.daysLeft === 0 ? 'aujourd’hui' : `dépassée de ${-o.daysLeft} j`} · dernière vidange le ${fdate(v.last_oil_date)}</small></div></div>` : '';
 
+// Carnet d'entretien : qui a payé, partage, effet sur ce que doit le conducteur.
+const KIND = { vidange: 'Vidange', piece: 'Pièce', reparation: 'Réparation' };
+const SHARE = [[50, 'Moitié-moitié (50/50)'], [100, 'Moi 100 %'], [0, 'Conducteur 100 %']];
+const shareLabel = (n) => (SHARE.find(([k]) => k === n) || [, `Moi ${n} %`])[1];
+const ownerPart = (m) => Math.round((m.cost * m.owner_share) / 100);
+function maintEffect(m) {
+  if (!m.cost) return '';
+  if (m.paid_by === 'driver') {
+    if (m.by_driver && m.confirmed !== 1) return m.confirmed === 0 ? '<span class="badge bad">Refusé</span>' : '<span class="badge mute">À valider</span>';
+    return ownerPart(m) ? `<small class="good">−${fmt(ownerPart(m))} sur ce qu’il doit</small>` : '';
+  }
+  const d = m.cost - ownerPart(m);
+  return d ? `<small class="warn">+${fmt(d)} à payer par le conducteur</small>` : '';
+}
+const maintRow = (m, admin) => `<div class="row sub"><div class="grow">${KIND[m.kind]}${m.label ? ' · ' + esc(m.label) : ''}<small>${fdate(m.date)} · ${fmt(m.km)} km${m.cost ? ` · payé par ${m.paid_by === 'driver' ? 'le conducteur' : 'moi'} · ${shareLabel(m.owner_share)}` : ''}${m.by_driver ? ' · déclaré par le conducteur' : ''}</small>${maintEffect(m)}</div>
+  <span class="num">${m.cost ? money(m.cost) : '—'}</span>${admin && m.by_driver && m.cost && m.confirmed == null ? `<button class="ghost" data-mc="${m.id}" data-ok="1">Valider</button><button class="ghost danger" data-mc="${m.id}" data-ok="0">Refuser</button>` : ''}${admin ? `<button class="del" data-md="${m.id}" aria-label="Supprimer">${icon('x')}</button>` : ''}</div>`;
+// Détail du dû : loyer + part conducteur des entretiens ; payé : versements + part propriétaire avancée par le conducteur
+const maintNote = (s) => s.maintOwed || s.maintCredit ? `<small class="mute">Versements ${money(s.rent)}${s.maintOwed ? ` + entretien ${money(s.maintOwed)}` : ''} à payer${s.maintCredit ? ` · entretien avancé par le conducteur : −${money(s.maintCredit)}` : ''}</small>` : '';
+function maintForm(v, kind, onDone) {
+  const moto = v.type === 'moto';
+  sheet(`<form><h1>${kind === 'vidange' ? 'Vidange faite' : 'Pièce / réparation'}</h1>
+    ${kind === 'vidange' ? '<input type="hidden" name="kind" value="vidange">' : `<label>Type</label><select name="kind"><option value="piece">Pièce changée</option><option value="reparation">Réparation</option></select>
+    ${field('Quoi ?', 'label', 'required placeholder="Chaîne, plaquettes, pneu…"')}`}
+    ${moto ? numField(kind === 'vidange' ? 'Km du compteur' : 'Km du compteur (facultatif)', 'km', `${kind === 'vidange' ? 'required' : ''} value="${v.current_km || ''}"`) : ''}
+    ${numField('Coût', 'cost', 'placeholder="0"')}
+    <div class="grid" style="border:0"><div><label>Payé par</label><select name="paid_by"><option value="owner">Moi</option><option value="driver">Le conducteur</option></select></div>
+    <div><label>Partage du coût</label><select name="owner_share">${SHARE.map(([k, l]) => `<option value="${k}" ${k === (kind === 'vidange' ? 50 : 100) ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    ${field('Date', 'date', `type="date" value="${today()}"`)}
+    <small class="mute">Payé par le conducteur : ma part est déduite de ce qu’il doit. Payé par moi : sa part s’ajoute à ce qu’il doit, et le coût va dans mes dépenses.</small>
+    <button class="full">Enregistrer</button></form>`,
+  async (d) => { const r = await api(`/vehicles/${v.id}/maint`, { body: d }); toast(r.nextKm != null && kind === 'vidange' ? `Vidange enregistrée · prochaine à ${fmt(r.nextKm)} km` : 'Entretien enregistré'); onDone(); });
+}
+
 function vehicleDetail(v) {
   const s = v.status, o = s.oil;
   sheet(`<div class="bar"><div class="taxi" style="border:0;padding:0;flex:1;cursor:default"><div class="ic">${thumb(v.photo, icon(v.type))}</div><div><h1>${esc(v.name)}${plate(v)}</h1><small class="mute">${v.driver_photo ? `<img class="ph mini" src="${esc(v.driver_photo)}" alt="">` : ''}${esc(v.driver_name || 'Sans conducteur')}${v.model ? ' · ' + esc(v.model) : ''}</small></div></div><button class="ghost" id="edit">Modifier</button></div>
     ${hero(s.balance < 0 ? 'Reste à payer' : 'Avance', Math.abs(s.balance), s.balance < 0 ? 'bad' : 'good')}
       <span class="mute">${money(v.weekly_amount)}/sem. depuis ${fdate(v.start_date)}${s.lastPayment ? ` · dernier versement ${fdate(s.lastPayment)}` : ''}</span></div>
-    <div class="grid grid3">${kpi(`Dû · ${s.days} j`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.lateDays ? `${s.lateDays} j` : '—', s.lateDays ? 'bad' : '')}</div>
+    <div class="grid grid3">${kpi(`Dû · ${s.days} j`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.lateDays ? `${s.lateDays} j` : '—', s.lateDays ? 'bad' : '')}</div>${maintNote(s)}
     <form class="quick" id="pay" style="margin-top:12px"><input name="amount" type="number" inputmode="numeric" placeholder="Versement reçu" required><input name="date" type="date" value="${today()}"><button aria-label="Ajouter">${icon('plus')}</button></form>
     ${o ? `<h2>Vidange ${o.due ? '<span class="warn">à faire</span>' : '<span class="good">OK</span>'}</h2>
       <div class="row">${icon('drop')}<div class="grow">${o.nextKm != null ? `Prochaine vidange à <b class="num">${fmt(o.nextKm)} km</b>` : 'Intervalle de vidange non défini'}<small>${o.kmLeft != null ? (o.kmLeft > 0 ? `encore ${fmt(o.kmLeft)} km` : `dépassée de ${fmt(-o.kmLeft)} km`) + ' · ' : ''}compteur ${fmt(v.current_km)} km · tous les ${fmt(v.oil_interval_km)} km</small></div><button class="ghost" id="km">Km</button></div>${oilDate(v, o)}
-      <form class="quick oilq" id="oil"><input name="km" type="number" inputmode="numeric" placeholder="Km actuel" value="${v.current_km || ''}" required><input name="cost" type="number" inputmode="numeric" placeholder="Coût vidange"><button aria-label="Vidange faite">${icon('plus')}</button></form>
-      ${(v.oils || []).map((c) => `<div class="row sub"><div class="grow">${fdate(c.date)}<small>${fmt(c.km)} km${c.by_driver ? ' · déclarée par le conducteur' : ''}</small></div><span class="num">${c.cost ? money(c.cost) : '—'}</span></div>`).join('')}` : ''}
+` : ''}
+    <h2>Entretien <span>${v.maint.length}</span></h2>
+    ${v.maint.length ? `<small class="mute">Total ${money(v.maint.reduce((t, m) => t + m.cost, 0))} · ma part ${money(v.maint.reduce((t, m) => t + ownerPart(m), 0))}</small>` : ''}
+    <div class="bar">${v.type === 'moto' ? `<button class="ghost" data-mf="vidange">${icon('drop')} Vidange faite</button>` : ''}<button class="ghost" data-mf="piece">${icon('plus')} Pièce / réparation</button></div>
+    ${v.maint.map((m) => maintRow(m, true)).join('') || empty('Aucun entretien noté.')}
     <h2>Versements <span>${v.payments.length}</span></h2>${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div>${payStat(p)}<span class="num">${money(p.amount)}</span><button class="del" data-p="${p.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucun versement.')}
     <button class="ghost danger" id="delV" style="margin-top:12px">Supprimer ce taxi</button>`);
   const reload = async () => { const all = await api('/vehicles'); render(); vehicleDetail(all.find((x) => x.id === v.id)); };
@@ -368,9 +404,14 @@ function vehicleDetail(v) {
   $('#pay').onsubmit = safe(async (e) => { e.preventDefault(); await api(`/vehicles/${v.id}/payments`, { body: formData(e.target) }); toast('Versement enregistré'); reload(); });
   $('#km') && ($('#km').onclick = () => sheet(`<form><h1>Kilométrage</h1>${numField('Km compteur', 'current_km', `required value="${v.current_km}"`)}<button class="full">Enregistrer</button></form>`,
     async (d) => { await api('/vehicles/' + v.id, { method: 'PUT', body: d }); reload(); }));
-  $('#oil') && ($('#oil').onsubmit = safe(async (e) => { e.preventDefault(); const r = await api(`/vehicles/${v.id}/oil`, { body: formData(e.target) }); toast(r.nextKm != null ? `Vidange enregistrée · prochaine à ${fmt(r.nextKm)} km` : 'Vidange enregistrée'); reload(); }));
   $('#delV').onclick = safe(async () => { if (!(await ask('Supprimer ce taxi ?', 'Le véhicule, ses versements et son historique de vidange seront effacés.'))) return; await api('/vehicles/' + v.id, { method: 'DELETE' }); closeSheet(); render(); });
-  $('.sheet-body').addEventListener('click', safe(async (e) => { const b = e.target.closest('[data-p]'); if (b && (await ask('Supprimer ce versement ?', 'Le reste à payer sera recalculé.'))) { await api('/payments/' + b.dataset.p, { method: 'DELETE' }); reload(); } }));
+  $('.sheet-body').addEventListener('click', safe(async (e) => {
+    const b = e.target.closest('[data-p],[data-mf],[data-md],[data-mc]'); if (!b) return;
+    if (b.dataset.mf) return maintForm(v, b.dataset.mf, reload);
+    if (b.dataset.mc) { await api(`/maint/${b.dataset.mc}/confirm`, { body: { ok: b.dataset.ok === '1' } }); toast(b.dataset.ok === '1' ? 'Entretien validé' : 'Entretien refusé'); return reload(); }
+    if (b.dataset.md) { if (await ask('Supprimer cet entretien ?', 'Sa dépense et son effet sur ce que doit le conducteur seront retirés.')) { await api('/maint/' + b.dataset.md, { method: 'DELETE' }); reload(); } return; }
+    if (await ask('Supprimer ce versement ?', 'Le reste à payer sera recalculé.')) { await api('/payments/' + b.dataset.p, { method: 'DELETE' }); reload(); }
+  }));
 }
 
 async function renderDrivers() {
@@ -400,11 +441,14 @@ async function renderDriver() {
     ${vs.map((v) => { const s = v.status, o = s.oil; return `<section style="margin-bottom:28px">
       <div class="taxi" style="cursor:default"><div class="ic">${thumb(v.photo, icon(v.type))}</div><div class="grow" style="flex:1"><b>${esc(v.name)}</b>${plate(v)}<br><small class="mute">${money(v.weekly_amount)} / semaine</small></div>${statusBadge(s)}</div>
       ${hero(s.balance < 0 ? 'Reste à payer' : 'Tout est payé', Math.abs(s.balance), s.balance < 0 ? 'bad' : 'good')}${s.balance > 0 ? '<span class="good">d’avance</span>' : ''}</div>
-      <div class="grid grid3">${kpi(`Dû · ${s.days} j`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.lateDays ? `${s.lateDays} j` : '—', s.lateDays ? 'bad' : '')}</div>
+      <div class="grid grid3">${kpi(`Dû · ${s.days} j`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.lateDays ? `${s.lateDays} j` : '—', s.lateDays ? 'bad' : '')}</div>${maintNote(s)}
       ${o ? `<h2>Vidange ${o.due ? '<span class="warn">bientôt</span>' : '<span class="good">OK</span>'}</h2>
         <div class="row">${icon('drop')}<div class="grow">${o.nextKm != null ? `Prochaine vidange à <b class="num">${fmt(o.nextKm)} km</b>` : `${fmt(o.kmSince)} km depuis la dernière`}<small>compteur ${fmt(v.current_km)} km${o.kmLeft != null ? ` · ${o.kmLeft > 0 ? `encore ${fmt(o.kmLeft)} km` : `dépassée de ${fmt(-o.kmLeft)} km`}` : ''}</small></div></div>${oilDate(v, o)}
         <form class="quick" data-km="${v.id}"><input name="km" type="number" inputmode="numeric" placeholder="Km du compteur aujourd’hui" required><button>OK</button></form>
-        <button class="ghost full" data-oil="${v.id}" style="margin-top:8px">${icon('drop')} Vidange faite</button>` : ''}
+` : ''}
+      <h2>Entretien <span>${v.maint.length}</span></h2>
+      <div class="bar">${v.type === 'moto' ? `<button class="ghost" data-dm="${v.id}" data-k="vidange">${icon('drop')} Vidange faite</button>` : ''}<button class="ghost" data-dm="${v.id}" data-k="piece">${icon('plus')} Pièce / réparation</button></div>
+      ${v.maint.map((m) => maintRow(m, false)).join('')}
       <h2>Mes versements <span>${v.payments.length}</span></h2><small class="mute">Vérifiez chaque versement noté par le propriétaire.</small>
       ${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div><span class="num">${money(p.amount)}</span>${p.confirmed == null ? `<button class="ghost" data-cf="${p.id}" data-ok="1">Confirmer</button><button class="ghost danger" data-cf="${p.id}" data-ok="0">Contester</button>` : payStat(p)}</div>`).join('') || empty('Aucun versement.')}
     </section>`; }).join('') || empty('Aucun véhicule assigné.')}`;
@@ -415,10 +459,15 @@ async function renderDriver() {
     if (!ok && !(await ask('Contester ce versement ?', 'Le propriétaire verra que vous n’êtes pas d’accord avec ce montant.', 'Contester'))) return;
     await api(`/driver/payments/${b.dataset.cf}/confirm`, { body: { ok } }); toast(ok ? 'Versement confirmé' : 'Versement contesté'); render();
   });
-  document.querySelectorAll('[data-oil]').forEach((b) => (b.onclick = () => {
-    const v = vs.find((x) => x.id == b.dataset.oil);
-    sheet(`<form><h1>Vidange faite</h1>${numField('Km du compteur à la vidange', 'km', `required min="1" value="${v.current_km || ''}"`)}<small class="mute">Le propriétaire verra cette vidange dans l’historique.</small><button class="full">Enregistrer</button></form>`,
-      async (d) => { const r = await api('/driver/oil', { body: { vehicle_id: v.id, km: d.km } }); closeSheet(); toast(r.nextKm != null ? `Vidange notée · prochaine à ${fmt(r.nextKm)} km` : 'Vidange notée'); render(); });
+  document.querySelectorAll('[data-dm]').forEach((b) => (b.onclick = () => {
+    const v = vs.find((x) => x.id == b.dataset.dm), oil = b.dataset.k === 'vidange';
+    sheet(`<form><h1>${oil ? 'Vidange faite' : 'Pièce / réparation'}</h1><input type="hidden" name="kind" value="${oil ? 'vidange' : 'piece'}">
+      ${oil ? '' : field('Quoi ?', 'label', 'required placeholder="Chaîne, plaquettes, pneu…"')}
+      ${v.type === 'moto' ? numField(oil ? 'Km du compteur à la vidange' : 'Km du compteur (facultatif)', 'km', `${oil ? 'required min="1"' : ''} value="${v.current_km || ''}"`) : ''}
+      ${numField('Ce que j’ai payé (facultatif)', 'cost', 'placeholder="0"')}
+      <small class="mute">${oil ? 'La vidange se partage moitié-moitié : la part du propriétaire sera déduite de ce que vous devez, après sa validation.' : 'La part du propriétaire sera déduite de ce que vous devez, après sa validation.'}</small>
+      <button class="full">Enregistrer</button></form>`,
+      async (d) => { const r = await api('/driver/maint', { body: { ...d, vehicle_id: v.id } }); closeSheet(); toast(oil && r.nextKm != null ? `Vidange notée · prochaine à ${fmt(r.nextKm)} km` : 'Entretien noté'); render(); });
   }));
   document.querySelectorAll('[data-km]').forEach((f) => (f.onsubmit = safe(async (e) => { e.preventDefault(); await api('/driver/km', { body: { vehicle_id: f.dataset.km, km: f.km.value } }); toast('Km mis à jour'); render(); })));
 }

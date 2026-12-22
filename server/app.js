@@ -3,7 +3,7 @@ import pg from 'pg';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { vehicleStatus, budgetHealth } from './calc.js';
+import { vehicleStatus, budgetHealth, ownerPart } from './calc.js';
 
 // Postgres (Neon). Les requêtes s'écrivent avec des ? : converties en $1, $2… ici.
 pg.types.setTypeParser(20, Number); // sum()/count() en bigint -> nombre JS
@@ -27,6 +27,14 @@ CREATE TABLE IF NOT EXISTS payments (id SERIAL PRIMARY KEY, vehicle_id INTEGER N
 CREATE TABLE IF NOT EXISTS oil_changes (id SERIAL PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE, date TEXT NOT NULL, km INTEGER NOT NULL, cost INTEGER DEFAULT 0, by_driver INTEGER DEFAULT 0);
 -- 1 = code donné par l'admin, le conducteur doit le changer à la prochaine connexion
 ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change INTEGER DEFAULT 0;
+-- Carnet d'entretien (la table des vidanges sert aussi aux pièces et réparations)
+ALTER TABLE oil_changes ADD COLUMN IF NOT EXISTS kind TEXT DEFAULT 'vidange';
+ALTER TABLE oil_changes ADD COLUMN IF NOT EXISTS label TEXT DEFAULT '';
+ALTER TABLE oil_changes ADD COLUMN IF NOT EXISTS paid_by TEXT DEFAULT 'owner';
+ALTER TABLE oil_changes ADD COLUMN IF NOT EXISTS owner_share INTEGER DEFAULT 100;
+ALTER TABLE oil_changes ADD COLUMN IF NOT EXISTS confirmed INTEGER;
+ALTER TABLE oil_changes ADD COLUMN IF NOT EXISTS expense_id INTEGER;
+CREATE INDEX IF NOT EXISTS oil_vehicle ON oil_changes(vehicle_id);
 CREATE INDEX IF NOT EXISTS payments_vehicle ON payments(vehicle_id);
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
 `;
@@ -125,10 +133,17 @@ app.post('/api/logout', auth(), async (req, res) => {
 });
 
 // --- Helpers taxis ---
-// Une requête pour tous les versements des véhicules demandés (pas une par véhicule)
+// Une requête pour tous les versements et entretiens des véhicules demandés (pas une par véhicule)
 const withStatus = async (vs) => {
-  const ps = vs.length ? await q('SELECT * FROM payments WHERE vehicle_id = ANY(?) ORDER BY date DESC, id DESC', vs.map((v) => v.id)) : [];
-  return vs.map((v) => { const payments = ps.filter((p) => p.vehicle_id === v.id); return { ...v, payments, status: vehicleStatus(v, payments, today()) }; });
+  const ids = vs.map((v) => v.id);
+  const [ps, ms] = vs.length ? await Promise.all([
+    q('SELECT * FROM payments WHERE vehicle_id = ANY(?) ORDER BY date DESC, id DESC', ids),
+    q('SELECT id, vehicle_id, date, km, cost, kind, label, paid_by, owner_share, by_driver, confirmed FROM oil_changes WHERE vehicle_id = ANY(?) ORDER BY date DESC, id DESC', ids),
+  ]) : [[], []];
+  return vs.map((v) => {
+    const payments = ps.filter((p) => p.vehicle_id === v.id), maint = ms.filter((m) => m.vehicle_id === v.id);
+    return { ...v, payments, maint, status: vehicleStatus(v, payments, today(), maint) };
+  });
 };
 const vehiclesQuery = 'SELECT v.*, u.name AS driver_name, u.phone AS driver_phone, u.photo AS driver_photo FROM vehicles v LEFT JOIN users u ON u.id=v.driver_id';
 
@@ -196,11 +211,7 @@ const cleanVehicle = (b) => {
   if (v.photo != null && !cleanPhoto(v.photo)) delete v.photo;
   return v;
 };
-A.get('/vehicles', async (_, res) => {
-  const vs = await withStatus(await q(vehiclesQuery + ' ORDER BY v.type, v.name'));
-  const oils = await q('SELECT id, vehicle_id, date, km, cost, by_driver FROM oil_changes ORDER BY date DESC, id DESC');
-  res.json(vs.map((v) => ({ ...v, oils: oils.filter((o) => o.vehicle_id === v.id) })));
-});
+A.get('/vehicles', async (_, res) => res.json(await withStatus(await q(vehiclesQuery + ' ORDER BY v.type, v.name'))));
 A.post('/vehicles', async (req, res) => {
   const v = cleanVehicle(req.body);
   if (!['moto', 'velo'].includes(v.type) || !v.name || !isDate(v.start_date || '') || !(v.weekly_amount >= 0)) return bad(res, 'Type, nom, date de début et versement requis');
@@ -225,32 +236,62 @@ A.post('/vehicles/:id/payments', async (req, res) => {
 });
 A.delete('/payments/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM payments WHERE id=?', int(req.params.id))) }));
 
-// Vidange + mise à jour du véhicule (+ dépense) dans une seule transaction ; renvoie le km de la prochaine.
-async function saveOil(id, date, km, cost, byDriver) {
+// Entretien : vidange, pièce ou réparation. owner_share = % payé par le propriétaire (50 = moitié-moitié).
+const KINDS = { vidange: 'Vidange', piece: 'Pièce', reparation: 'Réparation' };
+function cleanMaint(b, v) {
+  const m = {
+    kind: KINDS[b.kind] ? b.kind : 'vidange', label: String(b.label || '').slice(0, 80), date: b.date || today(),
+    km: b.km === '' || b.km == null ? v.current_km || 0 : int(b.km), cost: int(b.cost || 0),
+    paid_by: b.paid_by === 'driver' ? 'driver' : 'owner', owner_share: b.owner_share === undefined || b.owner_share === '' ? 50 : int(b.owner_share),
+  };
+  if (m.kind === 'vidange' && v.type !== 'moto') return 'Pas de vidange pour un vélo';
+  if (!isDate(m.date) || !(m.km >= 0) || !(m.cost >= 0) || !(m.owner_share >= 0 && m.owner_share <= 100)) return 'Date, km, coût ou partage invalide';
+  if (m.kind !== 'vidange' && !m.label) return 'Indiquez la pièce ou la réparation';
+  return m;
+}
+// Une transaction : la ligne d'entretien, les km de vidange, et la dépense si c'est moi qui ai payé. Renvoie la prochaine vidange (km).
+async function saveMaint(v, m, byDriver) {
   const c = await pool.connect();
-  const x = (sql, ...p) => c.query(toPg(sql), p);
+  const x = async (sql, ...p) => (await c.query(toPg(sql), p)).rows[0];
   try {
     await x('BEGIN');
-    await x('INSERT INTO oil_changes (vehicle_id,date,km,cost,by_driver) VALUES (?,?,?,?,?)', id, date, km, cost, byDriver);
-    const v = (await x('UPDATE vehicles SET last_oil_km=?, last_oil_date=?, current_km=GREATEST(current_km,?) WHERE id=? RETURNING last_oil_km, oil_interval_km', km, date, km, id)).rows[0];
-    // le coût de la vidange est aussi une dépense
-    if (cost > 0) await x('INSERT INTO expenses (date,amount,note) VALUES (?,?,?)', date, cost, 'Vidange');
+    // moi qui paie : la dépense complète sort de mon budget (la part du conducteur s'ajoute à ce qu'il doit)
+    const e = m.paid_by === 'owner' && m.cost > 0
+      ? await x('INSERT INTO expenses (date,amount,note) VALUES (?,?,?) RETURNING id', m.date, m.cost, `${KINDS[m.kind]}${m.label ? ' ' + m.label : ''} · ${v.name}`) : null;
+    await x('INSERT INTO oil_changes (vehicle_id,date,km,cost,by_driver,kind,label,paid_by,owner_share,confirmed,expense_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      v.id, m.date, m.km, m.cost, byDriver, m.kind, m.label, m.paid_by, m.owner_share, byDriver && m.cost > 0 ? null : 1, e?.id ?? null);
+    const r = m.kind === 'vidange'
+      ? await x('UPDATE vehicles SET last_oil_km=?, last_oil_date=?, current_km=GREATEST(current_km,?) WHERE id=? RETURNING last_oil_km, oil_interval_km', m.km, m.date, m.km, v.id)
+      : await x('UPDATE vehicles SET current_km=GREATEST(current_km,?) WHERE id=? RETURNING last_oil_km, oil_interval_km', m.km, v.id);
     await x('COMMIT');
-    return v?.oil_interval_km ? v.last_oil_km + v.oil_interval_km : null;
-  } catch (e) {
+    return r?.oil_interval_km ? r.last_oil_km + r.oil_interval_km : null;
+  } catch (err) {
     await x('ROLLBACK');
-    throw e;
+    throw err;
   } finally {
     c.release();
   }
 }
-A.get('/vehicles/:id/oil', async (req, res) => res.json(await q('SELECT * FROM oil_changes WHERE vehicle_id=? ORDER BY date DESC', int(req.params.id))));
-A.post('/vehicles/:id/oil', async (req, res) => {
-  const date = req.body.date || today(), km = int(req.body.km), cost = int(req.body.cost || 0);
-  if (!isDate(date) || !(km >= 0)) return bad(res, 'Date et kilométrage requis');
-  if (!(await one('SELECT 1 FROM vehicles WHERE id=?', int(req.params.id)))) return bad(res, 'Véhicule introuvable', 404);
-  res.json({ ok: true, nextKm: await saveOil(int(req.params.id), date, km, cost, 0) });
+A.post('/vehicles/:id/maint', async (req, res) => {
+  const v = await one('SELECT * FROM vehicles WHERE id=?', int(req.params.id));
+  if (!v) return bad(res, 'Véhicule introuvable', 404);
+  const m = cleanMaint(req.body, v);
+  if (typeof m === 'string') return bad(res, m);
+  res.json({ ok: true, nextKm: await saveMaint(v, m, 0) });
 });
+// Supprime l'entretien, sa dépense, et recalcule la dernière vidange si besoin
+A.delete('/maint/:id', async (req, res) => {
+  const m = await one('DELETE FROM oil_changes WHERE id=? RETURNING vehicle_id, kind, expense_id', int(req.params.id));
+  if (!m) return res.json({ ok: false });
+  if (m.expense_id) await run('DELETE FROM expenses WHERE id=?', m.expense_id);
+  if (m.kind === 'vidange') {
+    const last = await one("SELECT km, date FROM oil_changes WHERE vehicle_id=? AND kind='vidange' ORDER BY date DESC, id DESC LIMIT 1", m.vehicle_id);
+    if (last) await run('UPDATE vehicles SET last_oil_km=?, last_oil_date=? WHERE id=?', last.km, last.date, m.vehicle_id);
+  }
+  res.json({ ok: true });
+});
+// Valider (1) ou refuser (0) un coût déclaré par le conducteur
+A.post('/maint/:id/confirm', async (req, res) => res.json({ ok: !!(await run('UPDATE oil_changes SET confirmed=? WHERE id=? AND by_driver=1', req.body.ok ? 1 : 0, int(req.params.id))) }));
 
 // Texte de l'alerte vidange (km ou date), null si rien à faire
 const frDate = (d) => d.split('-').reverse().join('/');
@@ -277,7 +318,11 @@ const contestAlert = (v) => {
   const n = v.payments.filter((p) => p.confirmed === 0);
   return n.length ? { kind: 'pay', t: 'bad', id: v.id, m: `${v.name} : ${v.driver_name || 'le conducteur'} conteste ${n.length} versement${n.length > 1 ? 's' : ''} (${n.map((p) => `${frDate(p.date)} ${fm(p.amount)}`).join(', ')}).` } : null;
 };
-const notesOf = (vehicles, forDriver) => vehicles.flatMap((v) => [oilAlert(v), payAlert(v, forDriver), forDriver ? null : contestAlert(v)]).filter(Boolean);
+const maintAlert = (v) => {
+  const n = v.maint.filter((m) => m.by_driver && m.cost > 0 && m.confirmed == null);
+  return n.length ? { kind: 'pay', t: 'warn', id: v.id, m: `${v.name} : ${v.driver_name || 'le conducteur'} déclare ${n.map((m) => `${KINDS[m.kind]}${m.label ? ' ' + m.label : ''} ${fm(m.cost)}`).join(', ')} à valider.` } : null;
+};
+const notesOf = (vehicles, forDriver) => vehicles.flatMap((v) => [oilAlert(v), payAlert(v, forDriver), forDriver ? null : contestAlert(v), forDriver ? null : maintAlert(v)]).filter(Boolean);
 
 // KPI pour décider
 A.get('/dashboard', async (req, res) => {
@@ -293,7 +338,7 @@ A.get('/dashboard', async (req, res) => {
 
   const byDay = {};
   for (const e of expenses) byDay[e.date] = (byDay[e.date] || 0) + e.amount;
-  const full = await withStatus(rows), vehicles = full.map(({ payments, photo, driver_photo, ...v }) => v);
+  const full = await withStatus(rows), vehicles = full.map(({ payments, maint, photo, driver_photo, ...v }) => v);
   const fleet = {
     count: vehicles.length,
     weekly: vehicles.reduce((s, v) => s + v.weekly_amount, 0),
@@ -329,13 +374,15 @@ app.post('/api/driver/payments/:id/confirm', auth('driver'), async (req, res) =>
   const ok = await run('UPDATE payments SET confirmed=? WHERE id=? AND vehicle_id IN (SELECT id FROM vehicles WHERE driver_id=?)', req.body.ok ? 1 : 0, int(req.params.id), req.user.id);
   res.json({ ok: !!ok });
 });
-// Le conducteur déclare une vidange faite : km obligatoire, pas de coût (c'est l'admin qui gère l'argent)
-app.post('/api/driver/oil', auth('driver'), async (req, res) => {
-  const km = int(req.body.km);
-  const v = await one("SELECT id FROM vehicles WHERE id=? AND driver_id=? AND type='moto'", int(req.body.vehicle_id), req.user.id);
+// Le conducteur déclare un entretien (vidange : km obligatoire). S'il indique un coût, c'est lui qui a payé :
+// la part du propriétaire (50 % vidange, 100 % pièce) sera déduite après validation par l'admin.
+app.post('/api/driver/maint', auth('driver'), async (req, res) => {
+  const v = await one('SELECT * FROM vehicles WHERE id=? AND driver_id=?', int(req.body.vehicle_id), req.user.id);
   if (!v) return res.status(404).json({ error: 'Véhicule introuvable' });
-  if (!(km > 0)) return bad(res, 'Kilométrage obligatoire');
-  res.json({ ok: true, nextKm: await saveOil(v.id, today(), km, 0, 1) });
+  if (req.body.kind === 'vidange' && !(int(req.body.km) > 0)) return bad(res, 'Kilométrage obligatoire');
+  const m = cleanMaint({ ...req.body, date: today(), paid_by: 'driver', owner_share: req.body.kind === 'vidange' ? 50 : 100 }, v);
+  if (typeof m === 'string') return bad(res, m);
+  res.json({ ok: true, nextKm: await saveMaint(v, m, 1) });
 });
 app.post('/api/driver/km', auth('driver'), async (req, res) => {
   const km = int(req.body.km);
