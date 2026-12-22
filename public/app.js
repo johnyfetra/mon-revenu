@@ -110,6 +110,28 @@ async function renderLogin() {
   });
 }
 
+// Code provisoire donné par l'admin : le conducteur choisit le sien avant d'accéder à l'app.
+function renderPinChange() {
+  $('#tabs').hidden = true;
+  $('#app').innerHTML = `<form class="login">
+    <div class="brand">${LOGO}<h1>Mon Revenu</h1></div>
+    <p class="eyebrow">Bonjour ${esc(state.user.name)} · choisissez votre code</p>
+    <p class="mute" style="font-size:13px;margin:0 0 8px">Le code reçu est provisoire. Choisissez un code à 4 chiffres que vous seul connaissez.</p>
+    ${field('Nouveau code', 'pin', 'type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required class="pin" autocomplete="new-password"')}
+    ${field('Confirmer le code', 'pin2', 'type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required class="pin" autocomplete="new-password"')}
+    <button class="full acc">Enregistrer mon code</button>
+    <button type="button" class="ghost full" id="out" style="margin-top:8px">Se déconnecter</button></form>`;
+  $('#out').onclick = logout;
+  $('form').onsubmit = safe(async (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    if (d.pin !== d.pin2) return toast('Les deux codes ne sont pas identiques');
+    await api('/pin', { body: { pin: d.pin } });
+    state.user.mustChange = false; localStorage.user = JSON.stringify(state.user);
+    toast('Code enregistré'); render();
+  });
+}
+
 // ---------- Admin ----------
 const TABS = [['home', 'home', 'Bilan'], ['budget', 'budget', 'Budget'], ['taxis', 'moto', 'Taxis'], ['drivers', 'users', 'Équipe']];
 // Web large = tableau de bord pro ; APK (Capacitor) ou petit écran = interface mobile.
@@ -437,6 +459,7 @@ setInterval(() => state.token && checkNotes().then(() => state.user?.role === 'a
 const render = safe(async () => {
   $('#app').onclick = null;
   if (!state.token) { document.body.classList.remove('desk'); return renderLogin(); }
+  if (state.user.mustChange) { document.body.classList.remove('desk'); return renderPinChange(); }
   document.body.classList.toggle('desk', state.user.role === 'admin' && isDesk());
   await checkNotes(); // la popup elle-même n'est pas attendue
   if (state.user.role === 'driver') return renderDriver();

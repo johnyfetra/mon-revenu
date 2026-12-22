@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS vehicles (id SERIAL PRIMARY KEY, type TEXT NOT NULL C
   current_km INTEGER DEFAULT 0, last_oil_km INTEGER DEFAULT 0, last_oil_date TEXT, oil_interval_km INTEGER DEFAULT 0, oil_interval_days INTEGER DEFAULT 0, photo TEXT);
 CREATE TABLE IF NOT EXISTS payments (id SERIAL PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE, date TEXT NOT NULL, amount INTEGER NOT NULL, note TEXT DEFAULT '', confirmed INTEGER);
 CREATE TABLE IF NOT EXISTS oil_changes (id SERIAL PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE, date TEXT NOT NULL, km INTEGER NOT NULL, cost INTEGER DEFAULT 0, by_driver INTEGER DEFAULT 0);
+-- 1 = code donné par l'admin, le conducteur doit le changer à la prochaine connexion
+ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change INTEGER DEFAULT 0;
 CREATE INDEX IF NOT EXISTS payments_vehicle ON payments(vehicle_id);
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
 `;
@@ -92,19 +94,31 @@ app.post('/api/login', async (req, res) => {
   await run('DELETE FROM login_fails WHERE phone=?', phone);
   const token = crypto.randomBytes(32).toString('hex');
   await run('INSERT INTO sessions (token,user_id) VALUES (?,?)', token, u.id);
-  res.json({ token, user: { id: u.id, role: u.role, name: u.name } });
+  res.json({ token, user: { id: u.id, role: u.role, name: u.name, mustChange: !!u.must_change } });
 });
 
 const auth = (role) => async (req, res, next) => {
   const token = (req.headers.authorization || '').replace('Bearer ', '');
-  const u = token && (await one('SELECT u.id,u.role,u.name,u.phone FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?', token));
+  const u = token && (await one('SELECT u.id,u.role,u.name,u.phone,u.must_change FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?', token));
   if (!u) return bad(res, 'Non connecté', 401);
+  // code provisoire : rien d'autre n'est accessible avant de l'avoir changé
+  if (u.must_change && !['/api/pin', '/api/me', '/api/logout'].includes(req.originalUrl)) return bad(res, 'Changez d’abord votre code', 403);
   if (role && u.role !== role) return bad(res, 'Interdit', 403);
   req.user = u;
   req.token = token;
   next();
 };
 app.get('/api/me', auth(), (req, res) => res.json(req.user));
+// Changement de son propre code (obligatoire pour un conducteur à la 1re connexion)
+app.post('/api/pin', auth(), async (req, res) => {
+  const pin = String(req.body.pin || '');
+  if (req.user.role === 'driver' ? !/^\d{4}$/.test(pin) : pin.length < 4) return bad(res, req.user.role === 'driver' ? 'Code à 4 chiffres' : '4 caractères minimum');
+  const u = await one('SELECT pin_hash FROM users WHERE id=?', req.user.id);
+  if (verify(pin, u.pin_hash)) return bad(res, 'Choisissez un code différent du code provisoire');
+  await run('UPDATE users SET pin_hash=?, must_change=0 WHERE id=?', hash(pin), req.user.id);
+  await run('DELETE FROM sessions WHERE user_id=? AND token<>?', req.user.id, req.token); // déconnecte les autres appareils
+  res.json({ ok: true });
+});
 app.post('/api/logout', auth(), async (req, res) => {
   await run('DELETE FROM sessions WHERE token=?', req.token);
   res.json({ ok: true });
@@ -150,7 +164,7 @@ A.post('/drivers', async (req, res) => {
   const { name, phone, pin } = req.body;
   if (!name || !cleanPhone(phone) || !/^\d{4}$/.test(String(pin))) return bad(res, 'Nom, numéro et code à 4 chiffres requis');
   try {
-    res.json(await one("INSERT INTO users (role,name,phone,pin_hash,photo) VALUES ('driver',?,?,?,?) RETURNING id,name,phone", name, cleanPhone(phone), hash(String(pin)), cleanPhoto(req.body.photo) || null));
+    res.json(await one("INSERT INTO users (role,name,phone,pin_hash,photo,must_change) VALUES ('driver',?,?,?,?,1) RETURNING id,name,phone", name, cleanPhone(phone), hash(String(pin)), cleanPhoto(req.body.photo) || null));
   } catch {
     bad(res, 'Numéro déjà utilisé');
   }
@@ -167,7 +181,7 @@ A.put('/drivers/:id', async (req, res) => {
     return bad(res, 'Numéro déjà utilisé');
   }
   if (pin) {
-    await run("UPDATE users SET pin_hash=? WHERE id=? AND role='driver'", hash(String(pin)), id);
+    await run("UPDATE users SET pin_hash=?, must_change=1 WHERE id=? AND role='driver'", hash(String(pin)), id);
     await run('DELETE FROM sessions WHERE user_id=?', id);
   }
   res.json({ ok: true });
