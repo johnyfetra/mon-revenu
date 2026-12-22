@@ -99,7 +99,8 @@ async function renderLogin() {
     ${setup ? field('Votre nom', 'name', 'required') : ''}
     ${field('Téléphone', 'phone', 'type="tel" inputmode="tel" required autocomplete="username"')}
     ${field(setup ? 'Mot de passe (4 caractères min.)' : 'Code', 'pin', `type="password" required class="${setup ? '' : 'pin'}" autocomplete="current-password"`)}
-    <button class="full acc">${setup ? 'Créer le compte' : 'Entrer'}</button></form>`;
+    <button class="full acc">${setup ? 'Créer le compte' : 'Entrer'}</button>
+    ${window.Capacitor ? '' : `<a class="dl-link" href="MonRevenu.apk" download>${icon('download')} Télécharger l’app Android</a>`}</form>`;
   $('form').onsubmit = safe(async (e) => {
     e.preventDefault();
     const d = formData(e.target);

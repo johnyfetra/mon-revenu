@@ -348,3 +348,5 @@ body.desk .btn-dl { border-radius: 12px; max-width: 360px; }
 .steps { margin: 0 0 12px; padding-left: 20px; line-height: 1.6; font-size: 14px; }
 body.desk .panel-ish { max-width: 620px; }
 .ic .logo { width: 100%; height: 100%; }
+.dl-link { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 18px; font-size: 14px; color: var(--mute); }
+.dl-link svg { width: 16px; height: 16px; }

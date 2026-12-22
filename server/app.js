@@ -35,6 +35,8 @@ ALTER TABLE oil_changes ADD COLUMN IF NOT EXISTS owner_share INTEGER DEFAULT 100
 ALTER TABLE oil_changes ADD COLUMN IF NOT EXISTS confirmed INTEGER;
 ALTER TABLE oil_changes ADD COLUMN IF NOT EXISTS expense_id INTEGER;
 CREATE INDEX IF NOT EXISTS oil_vehicle ON oil_changes(vehicle_id);
+-- Numéros enregistrés en +261… : ramenés au format local 0… (ignoré si ce numéro existe déjà)
+UPDATE users u SET phone = '0' || substr(u.phone, 5) WHERE u.phone ~ '^[+]261[0-9]{9}$' AND NOT EXISTS (SELECT 1 FROM users x WHERE x.phone = '0' || substr(u.phone, 5));
 CREATE INDEX IF NOT EXISTS payments_vehicle ON payments(vehicle_id);
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
 `;
@@ -53,8 +55,8 @@ const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: TZ });
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isMonth = (s) => /^\d{4}-\d{2}$/.test(s);
 const fm = (n) => `${Math.round(n).toLocaleString('fr-FR').replace(/\u202f/g, '\u00a0')} Ar`;
-// Numéro saisi « 034 12 345 67 » ou « 034-12-345-67 » = 0341234567
-const cleanPhone = (p) => String(p || '').replace(/[\s.\-]/g, '');
+// Numéro saisi « 034 12 345 67 », « 034-12-345-67 » ou « +261 34 12 345 67 » = 0341234567
+const cleanPhone = (p) => String(p || '').replace(/[\s.\-()]/g, '').replace(/^(\+|00)?261(?=\d{9}$)/, '0');
 // Photo optionnelle : image déjà réduite côté client, stockée en data URL (~50 Ko). '' = supprimer.
 const cleanPhoto = (p) => (p === '' ? '' : typeof p === 'string' && p.length < 400_000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p) ? p : undefined);
 const int = (v) => (Number.isFinite(+v) ? Math.round(+v) : NaN);
