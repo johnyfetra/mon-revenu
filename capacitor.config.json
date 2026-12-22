@@ -1,6 +1,15 @@
 {
   "appId": "com.mesrevenus.app",
-  "appName": "Mes Revenus",
+  "appName": "Mon Revenu",
   "webDir": "public",
-  "server": { "url": "https://VOTRE-SERVEUR.com", "cleartext": false }
+  "server": {
+    "url": "https://mon-revenu.vercel.app",
+    "cleartext": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#0d182a"
+    }
+  }
 }

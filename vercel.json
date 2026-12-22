@@ -1,0 +1,9 @@
+{
+  "outputDirectory": "public",
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/sw.js", "destination": "/api" }
+  ],
+  "functions": { "api/index.js": { "includeFiles": "{public/**,server/sw.js}" } },
+  "headers": [{ "source": "/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }]
+}

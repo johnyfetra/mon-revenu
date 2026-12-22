@@ -140,7 +140,8 @@ body.desk .nbadge { position: static; margin-left: auto; }
 /* connexion */
 .login { max-width: 340px; margin: 14vh auto 0; }
 .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
-.brand svg { width: 34px; height: 34px; }
+.brand .logo { width: 40px; height: 40px; }
+.logo { display: block; flex: none; }
 .login h1 { font-size: 30px; }
 .pin { letter-spacing: .7em; text-align: center; font-size: 24px; }
 .tap { cursor: pointer; }
@@ -307,7 +308,6 @@ body.desk .dlg { background: var(--sheet); border: 1px solid var(--rule); border
 body.desk .dlg-ic { border: 0; border-radius: 12px; background: var(--acc-soft); color: var(--acc); }
 body.desk .dlg-ic.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
 body.desk .dlg-act button.ghost { color: var(--ink2); }
-body.desk .side-brand .logo { --ink: #fff; --paper: #17191e; }
 
 /* Dépenses du jour (somme auto) */
 .today { margin: 8px 0 4px; }
@@ -321,3 +321,22 @@ body.desk .today-head { font: 500 12.5px var(--sans); text-transform: none; lett
 body.desk .today-head b { font-size: 18px; }
 
 .dlg p { white-space: pre-line; }
+
+/* Écran de lancement : remplacé dès que l'app a rendu son premier écran */
+.boot { position: fixed; inset: 0; z-index: 50; display: grid; place-content: center; justify-items: center; gap: 14px; background: #0d182a; color: #fff; font: 700 18px var(--sans); letter-spacing: .02em; }
+.boot img { width: 88px; height: 88px; animation: boot-in .5s ease-out both; }
+.boot i { width: 120px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; position: relative; }
+.boot i::after { content: ''; position: absolute; inset: 0; width: 40%; border-radius: 2px; background: linear-gradient(90deg, #12c25a, #f5c518); animation: boot-bar 1s ease-in-out infinite; }
+@keyframes boot-in { from { opacity: 0; transform: scale(.85); } }
+@keyframes boot-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .boot img, .boot i::after { animation: none; } }
+
+/* Photos (optionnelles) */
+.ph { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ph.mini { width: 22px; height: 22px; border-radius: 50%; display: inline-block; vertical-align: middle; margin-right: 6px; }
+.taxi .ic:has(.ph) { padding: 0; overflow: hidden; }
+.row > .ph, .row > .avatar { width: 36px; height: 36px; border-radius: 50%; flex: none; }
+.row > .avatar { display: grid; place-items: center; font: 600 12px var(--mono); font-style: normal; background: var(--rule); }
+.photo-in { display: flex; align-items: center; gap: 12px; margin: 4px 0 14px; }
+.photo-in .ph-prev { width: 64px; height: 64px; flex: none; display: grid; place-items: center; border: 1.5px dashed var(--rule); border-radius: 12px; overflow: hidden; color: var(--mute); }
+.photo-in input[type=file] { flex: 1; min-width: 0; font-size: 13px; }

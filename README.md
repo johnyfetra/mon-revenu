@@ -1,18 +1,19 @@
-# Mes Revenus
+# Mon Revenu
 
-Budget personnel + suivi des taxis moto / vélo. Un serveur Node (Express + SQLite) sert l'API et l'interface web ; l'APK Android est un wrapper Capacitor de ce même serveur.
+Budget personnel + suivi des taxis moto / vélo. Express + Postgres (Neon), hébergé sur Vercel : https://mon-revenu.vercel.app. L'APK Android (Capacitor) ouvre ce site.
 
 ## Lancer
 
 ```bash
 npm install
-npm start            # http://localhost:3000  (PORT=xxxx pour changer)
+vercel env pull .env.local     # récupère DATABASE_URL
+node --env-file=.env.local server/index.js   # http://localhost:3000
 npm test             # tests des calculs (dû, reste, alertes budget)
 ```
 
 Premier lancement : l'écran demande de créer le compte administrateur. Les conducteurs sont créés depuis l'onglet **Équipe** (numéro + code à 4 chiffres).
 
-Données : `data.db` (SQLite, variable `DB_PATH`). Sauvegarder ce fichier = sauvegarder tout.
+Données : Postgres (variable `DATABASE_URL`). Les tables se créent au premier appel de l'API.
 
 ## Règles de calcul
 
@@ -32,18 +33,18 @@ Données : `data.db` (SQLite, variable `DB_PATH`). Sauvegarder ce fichier = sauv
 - Navigateur : notification système si l'onglet est en arrière-plan (vérification toutes les 30 min, permission demandée après la première popup).
 - APK : notification locale chaque jour à 8 h (`@capacitor/local-notifications`), avec les rappels de la dernière ouverture. Pour du temps réel app fermée, il faudra un push serveur (Firebase Cloud Messaging).
 
-## Déployer (obligatoire pour l'APK et pour les conducteurs)
+## Déployer
 
-Il faut un serveur accessible en HTTPS avec disque persistant (SQLite) : VPS, Render, Railway, Fly.io…
+`vercel --prod` (ou push sur `main` si le dépôt GitHub est relié). `api/index.js` sert l'API, `public/` est servi en statique. Variables : `DATABASE_URL` (Neon), `APP_TZ` (défaut `Indian/Antananarivo`).
 
-```bash
-PORT=3000 DB_PATH=/data/data.db node server/index.js
-```
+## Mises à jour automatiques
+
+Le service worker (`server/sw.js`) met l'app en cache. Sa version = empreinte des fichiers de `public/` : à chaque déploiement qui change un fichier, l'app (web ou APK) télécharge la nouvelle version dès qu'elle est en ligne, puis propose « Redémarrer ». Reconstruire l'APK n'est utile que si la partie native change (icône, plugins, URL).
 
 ## APK Android
 
-1. Mettre l'URL du serveur dans `capacitor.config.json` → `server.url`.
-2. Installer un JDK 21 : `brew install --cask temurin@21`.
+1. URL du site dans `capacitor.config.json` → `server.url`.
+2. JDK 21 : `brew install openjdk@21` puis `export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home`.
 3. Générer :
 
 ```bash
