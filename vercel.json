@@ -10,11 +10,6 @@
       "destination": "/api"
     }
   ],
-  "functions": {
-    "api/index.js": {
-      "includeFiles": "{public/index.html,public/app.js,public/style.css,public/manifest.json,public/logo.png,server/sw.js}"
-    }
-  },
   "headers": [
     {
       "source": "/(.*)",

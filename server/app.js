@@ -2,7 +2,6 @@ import express from 'express';
 import pg from 'pg';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { vehicleStatus, budgetHealth, ownerPart } from './calc.js';
 
 // Postgres (Neon). Les requêtes s'écrivent avec des ? : converties en $1, $2… ici.
@@ -63,18 +62,17 @@ const int = (v) => (Number.isFinite(+v) ? Math.round(+v) : NaN);
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
-const PUB = fileURLToPath(new URL('../public', import.meta.url));
 // Version = empreinte des fichiers de public/ : un déploiement qui change un fichier déclenche la mise à jour des apps.
 const VERSION = (() => {
   const h = crypto.createHash('sha1');
-  // liste explicite : un readdir ferait embarquer tout public/ (dont l'APK de 7 Mo) dans la fonction Vercel
-  for (const f of ['index.html', 'app.js', 'style.css', 'manifest.json', 'logo.png']) h.update(f).update(fs.readFileSync(`${PUB}/${f}`));
+  // chemins écrits en dur : un chemin de dossier ferait embarquer tout public/ (dont l'APK de 7 Mo) dans la fonction Vercel
+  for (const u of [new URL('../public/index.html', import.meta.url), new URL('../public/app.js', import.meta.url), new URL('../public/style.css', import.meta.url), new URL('../public/manifest.json', import.meta.url)])
+    h.update(fs.readFileSync(u));
   return h.digest('hex').slice(0, 10);
 })();
 const SW = fs.readFileSync(new URL('./sw.js', import.meta.url), 'utf8').replaceAll('__VERSION__', VERSION);
 app.get('/sw.js', (_, res) => res.set({ 'content-type': 'text/javascript', 'cache-control': 'no-cache' }).send(SW));
 app.get('/api/version', (_, res) => res.json({ version: VERSION }));
-app.use(express.static(PUB, { setHeaders: (res) => res.set('cache-control', 'no-cache') }));
 app.use('/api', async (_req, _res, next) => { await init(); next(); });
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
 
