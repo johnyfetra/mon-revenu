@@ -1,0 +1,4 @@
+android
+scripts
+*.db*
+.env*
