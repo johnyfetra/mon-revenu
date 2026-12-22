@@ -350,3 +350,10 @@ body.desk .panel-ish { max-width: 620px; }
 .ic .logo { width: 100%; height: 100%; }
 .dl-link { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 18px; font-size: 14px; color: var(--mute); }
 .dl-link svg { width: 16px; height: 16px; }
+
+/* Mobile : la barre de menu reste visible en bas, la fenêtre de saisie s'ouvre au-dessus */
+body:not(.desk) #tabs { height: calc(58px + env(safe-area-inset-bottom)); box-sizing: border-box; }
+body:not(.desk) #tabs:not([hidden]) ~ #sheet { bottom: calc(58px + env(safe-area-inset-bottom)); }
+body:not(.desk) #tabs:not([hidden]) ~ #sheet .sheet-body { padding-bottom: 16px; }
+body:not(.desk) #sheet { padding-top: env(safe-area-inset-top); }
+body:not(.desk) .sheet-body { max-height: calc(100% - 24px); }

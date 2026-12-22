@@ -167,7 +167,7 @@ function renderTabs() {
     + (desk ? `<div class="side-user"><i class="avatar">${esc(state.user.name.slice(0, 2).toUpperCase())}</i><span>${esc(state.user.name)}<small>Administrateur</small></span>${themeBtn()}<button class="icon" data-out aria-label="Déconnexion">${icon('out')}</button></div>` : '');
   n.onclick = (e) => {
     if (e.target.closest('[data-out]')) { ask('Se déconnecter ?', 'Vous devrez saisir à nouveau votre numéro et votre code.', 'Se déconnecter', false).then((ok) => ok && logout()); return; }
-    const a = e.target.closest('a'); if (!a) return; e.preventDefault(); state.tab = a.dataset.t; render();
+    const a = e.target.closest('a'); if (!a) return; e.preventDefault(); closeSheet(); state.tab = a.dataset.t; render();
   };
 }
 const monthPicker = () => `<input type="month" class="month" value="${state.month}" onchange="state.month=this.value;render()">`;
