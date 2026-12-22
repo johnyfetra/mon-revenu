@@ -67,7 +67,8 @@ const PUB = fileURLToPath(new URL('../public', import.meta.url));
 // Version = empreinte des fichiers de public/ : un déploiement qui change un fichier déclenche la mise à jour des apps.
 const VERSION = (() => {
   const h = crypto.createHash('sha1');
-  for (const f of fs.readdirSync(PUB).sort()) if (!f.endsWith('.apk') && fs.statSync(`${PUB}/${f}`).isFile()) h.update(f).update(fs.readFileSync(`${PUB}/${f}`));
+  // liste explicite : un readdir ferait embarquer tout public/ (dont l'APK de 7 Mo) dans la fonction Vercel
+  for (const f of ['index.html', 'app.js', 'style.css', 'manifest.json', 'logo.png']) h.update(f).update(fs.readFileSync(`${PUB}/${f}`));
   return h.digest('hex').slice(0, 10);
 })();
 const SW = fs.readFileSync(new URL('./sw.js', import.meta.url), 'utf8').replaceAll('__VERSION__', VERSION);

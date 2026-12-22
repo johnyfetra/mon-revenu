@@ -43,7 +43,28 @@ document.addEventListener('click', (e) => {
 
 const state = { token: localStorage.token, user: JSON.parse(localStorage.user || 'null'), tab: 'home', month: today().slice(0, 7) };
 
+// Cache des lectures : l'écran s'affiche tout de suite avec la dernière réponse connue,
+// puis se met à jour en arrière-plan si les données ont changé. Toute écriture vide le cache.
+const cache = new Map();
+let rerender;
 async function api(path, opts = {}) {
+  const get = !opts.method && !opts.body;
+  if (!get) cache.clear();
+  const hit = get && cache.get(path);
+  if (hit) {
+    if (Date.now() - hit.t > 3000 && !hit.p) hit.p = fetchApi(path, opts).then((d) => {
+      const changed = JSON.stringify(d) !== hit.s;
+      cache.set(path, { d, s: JSON.stringify(d), t: Date.now() });
+      // pas de rafraîchissement pendant une saisie
+      if (changed && !$('#app').contains(document.activeElement)) clearTimeout(rerender), (rerender = setTimeout(render, 50));
+    }).catch(() => { hit.p = null; });
+    return structuredClone(hit.d);
+  }
+  const d = await fetchApi(path, opts);
+  if (get) cache.set(path, { d, s: JSON.stringify(d), t: Date.now() });
+  return get ? structuredClone(d) : d;
+}
+async function fetchApi(path, opts) {
   const r = await fetch('/api' + path, {
     method: opts.method || (opts.body ? 'POST' : 'GET'),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (state.token || '') },
