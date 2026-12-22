@@ -7,7 +7,7 @@ Budget personnel + suivi des taxis moto / vélo. Express + Postgres (Neon), héb
 ```bash
 npm install
 vercel env pull .env.local     # récupère DATABASE_URL
-node --env-file=.env.local server/index.js   # http://localhost:3000
+node --env-file=.env.local server/index.js   # http://localhost:3070
 npm test             # tests des calculs (dû, reste, alertes budget)
 ```
 

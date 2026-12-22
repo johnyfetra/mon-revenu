@@ -340,3 +340,11 @@ body.desk .today-head b { font-size: 18px; }
 .photo-in { display: flex; align-items: center; gap: 12px; margin: 4px 0 14px; }
 .photo-in .ph-prev { width: 64px; height: 64px; flex: none; display: grid; place-items: center; border: 1.5px dashed var(--rule); border-radius: 12px; overflow: hidden; color: var(--mute); }
 .photo-in input[type=file] { flex: 1; min-width: 0; font-size: 13px; }
+
+/* Page Application (téléchargement APK) */
+.btn-dl { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px; margin: 12px 0 4px; text-decoration: none; font-weight: 700; background: var(--acc); color: var(--acc-ink); border-radius: 0; }
+body.desk .btn-dl { border-radius: 12px; max-width: 360px; }
+.btn-dl svg { width: 18px; height: 18px; }
+.steps { margin: 0 0 12px; padding-left: 20px; line-height: 1.6; font-size: 14px; }
+body.desk .panel-ish { max-width: 620px; }
+.ic .logo { width: 100%; height: 100%; }

@@ -11,6 +11,7 @@ const prevMonth = (m) => { const [y, mo] = m.split('-').map(Number); const d = n
 
 // Icônes au trait, dessinées pour l'app (grille 24).
 const ICONS = {
+  download: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>',
   home: '<path d="M3 20h18M6 17v-5M11 17V6M16 17v-8M20 17V4"/>',
   budget: '<rect x="3" y="6" width="18" height="13"/><path d="M3 10h18M15 15h3M7 3h10"/>',
   moto: '<circle cx="5" cy="17" r="3"/><circle cx="19" cy="17" r="3"/><path d="M5 17l4-6h6l4 6M9 11L7 8H4M15 11l1.5-4H20"/>',
@@ -133,7 +134,7 @@ function renderPinChange() {
 }
 
 // ---------- Admin ----------
-const TABS = [['home', 'home', 'Bilan'], ['budget', 'budget', 'Budget'], ['taxis', 'moto', 'Taxis'], ['drivers', 'users', 'Équipe']];
+const TABS = [['home', 'home', 'Bilan'], ['budget', 'budget', 'Budget'], ['taxis', 'moto', 'Taxis'], ['drivers', 'users', 'Équipe'], ['app', 'download', 'App']];
 // Web large = tableau de bord pro ; APK (Capacitor) ou petit écran = interface mobile.
 const isDesk = () => !window.Capacitor && matchMedia('(min-width: 960px)').matches;
 function renderTabs() {
@@ -432,6 +433,29 @@ async function renderDrivers() {
   };
 }
 
+// Téléchargement de l'APK Android (pour moi et pour les conducteurs)
+const APK = new URL('MonRevenu.apk', location.origin + '/').href;
+function renderApp() {
+  $('#app').innerHTML = `${topBar('Application')}
+    <section class="panel-ish">
+      <div class="taxi" style="cursor:default;border:0"><div class="ic">${LOGO}</div><div><b>Mon Revenu pour Android</b><br><small class="mute">APK · environ 7 Mo · mises à jour automatiques</small></div></div>
+      <a class="full acc btn-dl" href="MonRevenu.apk" download>${icon('download')} Télécharger l’APK</a>
+      <h2>Envoyer aux conducteurs</h2>
+      <div class="quick"><input value="${APK}" readonly aria-label="Lien de téléchargement"><button id="copy" aria-label="Copier">${navigator.share ? 'Partager' : 'Copier'}</button></div>
+      <h2>Installer</h2>
+      <ol class="steps">
+        <li>Ouvrir le lien sur le téléphone Android et télécharger le fichier.</li>
+        <li>Ouvrir <b>MonRevenu.apk</b> et autoriser l’installation depuis cette source.</li>
+        <li>Lancer « Mon Revenu », accepter les notifications, se connecter avec son numéro et son code.</li>
+      </ol>
+      <p class="mute" style="font-size:12px">Pas besoin de réinstaller : l’app télécharge ses mises à jour quand elle est en ligne et propose de redémarrer.</p>
+    </section>`;
+  $('#copy').onclick = safe(async () => {
+    if (navigator.share) return navigator.share({ title: 'Mon Revenu', text: 'Installez l’app Mon Revenu :', url: APK }).catch(() => { });
+    await navigator.clipboard.writeText(APK); toast('Lien copié');
+  });
+}
+
 // ---------- Conducteur ----------
 async function renderDriver() {
   $('#tabs').hidden = true;
@@ -513,7 +537,7 @@ const render = safe(async () => {
   await checkNotes(); // la popup elle-même n'est pas attendue
   if (state.user.role === 'driver') return renderDriver();
   renderTabs();
-  await { home: isDesk() ? renderHomeDesk : renderHome, budget: renderBudget, taxis: renderTaxis, drivers: renderDrivers }[state.tab]();
+  await { home: isDesk() ? renderHomeDesk : renderHome, budget: renderBudget, taxis: renderTaxis, drivers: renderDrivers, app: renderApp }[state.tab]();
 });
 matchMedia('(min-width: 960px)').addEventListener('change', render);
 
