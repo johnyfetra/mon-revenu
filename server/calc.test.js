@@ -58,3 +58,9 @@ test('entretien partagé : vidange 50/50 payée par le conducteur, pièce payée
   s = vehicleStatus(v, pay, '2026-12-07', [{ cost: 20000, owner_share: 50, paid_by: 'driver', by_driver: 1, confirmed: null }]);
   assert.equal(s.paid, 40000);
 });
+
+test('entretien : chacun a payé sa part, rien à régler', () => {
+  const s = vehicleStatus({ type: 'moto', start_date: '2026-12-01', weekly_amount: 70000 }, [], '2026-12-07', [{ cost: 40000, owner_share: 50, paid_by: 'each' }]);
+  assert.equal(s.due, 70000);
+  assert.equal(s.paid, 0);
+});

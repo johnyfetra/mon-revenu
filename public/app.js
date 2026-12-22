@@ -379,16 +379,19 @@ const KIND = { vidange: 'Vidange', piece: 'Pièce', reparation: 'Réparation' };
 const SHARE = [[50, 'Moitié-moitié (50/50)'], [100, 'Moi 100 %'], [0, 'Conducteur 100 %']];
 const shareLabel = (n) => (SHARE.find(([k]) => k === n) || [, `Moi ${n} %`])[1];
 const ownerPart = (m) => Math.round((m.cost * m.owner_share) / 100);
+// Ce que l'entretien change entre moi et le conducteur, en clair
 function maintEffect(m) {
   if (!m.cost) return '';
+  const mine = ownerPart(m), his = m.cost - mine;
+  if (m.paid_by === 'each') return `<small class="mute">Chacun a payé sa part (moi ${money(mine)}, lui ${money(his)}) · rien à régler</small>`;
   if (m.paid_by === 'driver') {
     if (m.by_driver && m.confirmed !== 1) return m.confirmed === 0 ? '<span class="badge bad">Refusé</span>' : '<span class="badge mute">À valider</span>';
-    return ownerPart(m) ? `<small class="good">−${fmt(ownerPart(m))} sur ce qu’il doit</small>` : '';
+    return mine ? `<small class="good">Il a avancé ma part : ${money(mine)} déduits de ce qu’il doit</small>` : '';
   }
-  const d = m.cost - ownerPart(m);
-  return d ? `<small class="warn">+${fmt(d)} à payer par le conducteur</small>` : '';
+  return his ? `<small class="warn">J’ai avancé sa part : il me doit ${money(his)} en plus</small>` : '';
 }
-const maintRow = (m, admin) => `<div class="row sub"><div class="grow">${KIND[m.kind]}${m.label ? ' · ' + esc(m.label) : ''}<small>${fdate(m.date)} · ${fmt(m.km)} km${m.cost ? ` · payé par ${m.paid_by === 'driver' ? 'le conducteur' : 'moi'} · ${shareLabel(m.owner_share)}` : ''}${m.by_driver ? ' · déclaré par le conducteur' : ''}</small>${maintEffect(m)}</div>
+const PAID = { owner: 'garage payé par moi', driver: 'garage payé par le conducteur', each: 'chacun sa part' };
+const maintRow = (m, admin) => `<div class="row sub"><div class="grow">${KIND[m.kind]}${m.label ? ' · ' + esc(m.label) : ''}<small>${fdate(m.date)} · ${fmt(m.km)} km${m.cost ? ` · ${PAID[m.paid_by]} · ${shareLabel(m.owner_share)}` : ''}${m.by_driver ? ' · déclaré par le conducteur' : ''}</small>${maintEffect(m)}</div>
   <span class="num">${m.cost ? money(m.cost) : '—'}</span>${admin && m.by_driver && m.cost && m.confirmed == null ? `<button class="ghost" data-mc="${m.id}" data-ok="1">Valider</button><button class="ghost danger" data-mc="${m.id}" data-ok="0">Refuser</button>` : ''}${admin ? `<button class="del" data-md="${m.id}" aria-label="Supprimer">${icon('x')}</button>` : ''}</div>`;
 // Détail du dû : loyer + part conducteur des entretiens ; payé : versements + part propriétaire avancée par le conducteur
 const maintNote = (s) => s.maintOwed || s.maintCredit ? `<small class="mute">Versements ${money(s.rent)}${s.maintOwed ? ` + entretien ${money(s.maintOwed)}` : ''} à payer${s.maintCredit ? ` · entretien avancé par le conducteur : −${money(s.maintCredit)}` : ''}</small>` : '';
@@ -399,12 +402,25 @@ function maintForm(v, kind, onDone) {
     ${field('Quoi ?', 'label', 'required placeholder="Chaîne, plaquettes, pneu…"')}`}
     ${moto ? numField(kind === 'vidange' ? 'Km du compteur' : 'Km du compteur (facultatif)', 'km', `${kind === 'vidange' ? 'required' : ''} value="${v.current_km || ''}"`) : ''}
     ${numField('Coût', 'cost', 'placeholder="0"')}
-    <div class="grid" style="border:0"><div><label>Payé par</label><select name="paid_by"><option value="owner">Moi</option><option value="driver">Le conducteur</option></select></div>
-    <div><label>Partage du coût</label><select name="owner_share">${SHARE.map(([k, l]) => `<option value="${k}" ${k === (kind === 'vidange' ? 50 : 100) ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    <label>Partage du coût</label><select name="owner_share">${SHARE.map(([k, l]) => `<option value="${k}" ${k === (kind === 'vidange' ? 50 : 100) ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <label>Qui a payé le garage ?</label><select name="paid_by">
+      <option value="driver">Le conducteur a tout payé (je lui déduis ma part)</option>
+      <option value="owner">J’ai tout payé (il me rembourse sa part)</option>
+      <option value="each">Chacun a payé sa part directement</option></select>
     ${field('Date', 'date', `type="date" value="${today()}"`)}
-    <small class="mute">Payé par le conducteur : ma part est déduite de ce qu’il doit. Payé par moi : sa part s’ajoute à ce qu’il doit, et le coût va dans mes dépenses.</small>
+    <p class="alert" id="mx" hidden></p>
     <button class="full">Enregistrer</button></form>`,
   async (d) => { const r = await api(`/vehicles/${v.id}/maint`, { body: d }); toast(r.nextKm != null && kind === 'vidange' ? `Vidange enregistrée · prochaine à ${fmt(r.nextKm)} km` : 'Entretien enregistré'); onDone(); });
+  // explication en direct de l'effet sur le compte du conducteur et sur mes dépenses
+  const f = $('.sheet-body form'), out = $('#mx');
+  const explain = () => {
+    const cost = +f.cost.value || 0, share = +f.owner_share.value, mine = Math.round((cost * share) / 100), his = cost - mine;
+    out.hidden = !cost;
+    out.textContent = { driver: `Le conducteur a payé ${money(cost)}. Ma part (${money(mine)}) est déduite de ce qu’il doit. Rien dans mes dépenses.`,
+      owner: `J’ai payé ${money(cost)} (dans mes dépenses). Sa part (${money(his)}) s’ajoute à ce qu’il me doit.`,
+      each: `Chacun a payé sa part : moi ${money(mine)} (dans mes dépenses), lui ${money(his)}. Rien à régler entre nous.` }[f.paid_by.value];
+  };
+  f.oninput = explain;
 }
 
 function vehicleDetail(v) {

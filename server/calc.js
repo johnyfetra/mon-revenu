@@ -10,13 +10,15 @@ export const ownerPart = (m) => Math.round((m.cost * m.owner_share) / 100);
 // Entretien partagé :
 // - payé par le conducteur : la part du propriétaire est déduite de ce que le conducteur doit (crédit) ;
 // - payé par le propriétaire : la part du conducteur s'ajoute à ce qu'il doit.
+// - chacun a payé sa part (each) : aucun effet sur le compte du conducteur.
 // Un coût déclaré par le conducteur ne compte qu'une fois validé par l'admin.
 export function maintBalance(maint) {
   let credit = 0, owed = 0;
   for (const m of maint) {
     if (!m.cost) continue;
     if (m.paid_by === 'driver') { if (!m.by_driver || m.confirmed === 1) credit += ownerPart(m); }
-    else owed += m.cost - ownerPart(m);
+    else if (m.paid_by === 'owner') owed += m.cost - ownerPart(m);
+    // 'each' : chacun a payé sa part directement, rien à régler entre nous
   }
   return { credit, owed };
 }

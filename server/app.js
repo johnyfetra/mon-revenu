@@ -251,7 +251,7 @@ function cleanMaint(b, v) {
   const m = {
     kind: KINDS[b.kind] ? b.kind : 'vidange', label: String(b.label || '').slice(0, 80), date: b.date || today(),
     km: b.km === '' || b.km == null ? v.current_km || 0 : int(b.km), cost: int(b.cost || 0),
-    paid_by: b.paid_by === 'driver' ? 'driver' : 'owner', owner_share: b.owner_share === undefined || b.owner_share === '' ? 50 : int(b.owner_share),
+    paid_by: ['driver', 'each'].includes(b.paid_by) ? b.paid_by : 'owner', owner_share: b.owner_share === undefined || b.owner_share === '' ? 50 : int(b.owner_share),
   };
   if (m.kind === 'vidange' && v.type !== 'moto') return 'Pas de vidange pour un vélo';
   if (!isDate(m.date) || !(m.km >= 0) || !(m.cost >= 0) || !(m.owner_share >= 0 && m.owner_share <= 100)) return 'Date, km, coût ou partage invalide';
@@ -264,9 +264,9 @@ async function saveMaint(v, m, byDriver) {
   const x = async (sql, ...p) => (await c.query(toPg(sql), p)).rows[0];
   try {
     await x('BEGIN');
-    // moi qui paie : la dépense complète sort de mon budget (la part du conducteur s'ajoute à ce qu'il doit)
-    const e = m.paid_by === 'owner' && m.cost > 0
-      ? await x('INSERT INTO expenses (date,amount,note) VALUES (?,?,?) RETURNING id', m.date, m.cost, `${KINDS[m.kind]}${m.label ? ' ' + m.label : ''} · ${v.name}`) : null;
+    // ce qui sort de ma poche : tout si j'ai payé le garage, ma part si chacun a payé la sienne, rien si le conducteur a payé
+    const out = m.paid_by === 'owner' ? m.cost : m.paid_by === 'each' ? ownerPart(m) : 0;
+    const e = out > 0 ? await x('INSERT INTO expenses (date,amount,note) VALUES (?,?,?) RETURNING id', m.date, out, `${KINDS[m.kind]}${m.label ? ' ' + m.label : ''} · ${v.name}`) : null;
     await x('INSERT INTO oil_changes (vehicle_id,date,km,cost,by_driver,kind,label,paid_by,owner_share,confirmed,expense_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
       v.id, m.date, m.km, m.cost, byDriver, m.kind, m.label, m.paid_by, m.owner_share, byDriver && m.cost > 0 ? null : 1, e?.id ?? null);
     const r = m.kind === 'vidange'
