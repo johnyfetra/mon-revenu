@@ -1,0 +1,411 @@
+// Mes Revenus — SPA sans dépendance. Admin : budget + taxis. Conducteur : sa situation.
+const CUR = 'Ar';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const fmt = (n) => Math.round(n || 0).toLocaleString('fr-FR').replace(/\u202f/g, '\u00a0'); // espace fine trop étroite dans Archivo
+const money = (n) => `${fmt(n)} ${CUR}`;
+const today = () => new Date().toLocaleDateString('sv-SE');
+const fdate = (d) => new Date(d + 'T00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+const fmonth = (m) => new Date(m + '-01T00:00').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+const prevMonth = (m) => { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+
+// Icônes au trait, dessinées pour l'app (grille 24).
+const ICONS = {
+  home: '<path d="M3 20h18M6 17v-5M11 17V6M16 17v-8M20 17V4"/>',
+  budget: '<rect x="3" y="6" width="18" height="13"/><path d="M3 10h18M15 15h3M7 3h10"/>',
+  moto: '<circle cx="5" cy="17" r="3"/><circle cx="19" cy="17" r="3"/><path d="M5 17l4-6h6l4 6M9 11L7 8H4M15 11l1.5-4H20"/>',
+  velo: '<circle cx="5.5" cy="17" r="3.5"/><circle cx="18.5" cy="17" r="3.5"/><path d="M5.5 17L9 9h6l3.5 8M9 9l3 8 3-8M7.5 6h3M15 9l-1-3h2.5"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 010 7M18.5 14.8c1.6.8 2.6 2.6 3 5.2"/>',
+  out: '<path d="M14 4h6v16h-6M10 8l-4 4 4 4M6 12h10"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M7 7l10 10M17 7L7 17"/>',
+  drop: '<path d="M12 3s6 7 6 11a6 6 0 01-12 0c0-4 6-11 6-11z"/>',
+  next: '<path d="M9 6l6 6-6 6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>',
+};
+const LOGO = '<svg class="logo" viewBox="0 0 64 64"><rect width="64" height="64" fill="var(--ink)"/><path d="M14 46h36" stroke="var(--paper)" stroke-width="3"/><path d="M18 40V28m9 12V20m9 20V32" stroke="var(--paper)" stroke-width="5"/><path d="M45 40V14" stroke="var(--acc)" stroke-width="5"/></svg>';
+const icon = (k) => `<svg class="i" viewBox="0 0 24 24">${ICONS[k]}</svg>`;
+
+// Thème : choix mémorisé (clair/sombre), sinon celui du système.
+const darkNow = () => (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+const themeBtn = () => `<button class="icon theme-btn" data-theme-toggle aria-label="Mode clair / sombre">${icon(darkNow() ? 'sun' : 'moon')}</button>`;
+try { if (localStorage.theme) document.documentElement.dataset.theme = localStorage.theme; } catch {}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-theme-toggle]')) return;
+  const t = darkNow() ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t;
+  try { localStorage.theme = t; } catch {}
+  render();
+});
+
+const state = { token: localStorage.token, user: JSON.parse(localStorage.user || 'null'), tab: 'home', month: today().slice(0, 7) };
+
+async function api(path, opts = {}) {
+  const r = await fetch('/api' + path, {
+    method: opts.method || (opts.body ? 'POST' : 'GET'),
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (state.token || '') },
+    body: opts.body && JSON.stringify(opts.body),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && state.token) { logout(); throw new Error('Session expirée'); }
+  if (!r.ok) throw new Error(data.error || 'Erreur');
+  return data;
+}
+function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => (t.hidden = true), 2200); }
+const safe = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+const formData = (f) => Object.fromEntries(new FormData(f));
+
+function sheet(html, onSubmit) {
+  const s = $('#sheet'); $('.sheet-body', s).innerHTML = html; s.hidden = false;
+  s.onclick = (e) => { if (e.target === s) closeSheet(); };
+  const f = $('form', s);
+  if (f && onSubmit) f.onsubmit = safe(async (e) => { e.preventDefault(); await onSubmit(formData(f), f); });
+  $('input', s)?.focus();
+}
+// Popup de confirmation maison (remplace confirm() du navigateur). Résout true si on valide.
+function ask(title, text = '', ok = 'Supprimer', danger = true, ic = danger ? 'x' : 'out') {
+  const d = $('#dialog');
+  d.innerHTML = `<div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlg-t">
+    <div class="dlg-ic ${danger ? 'bad' : ''}">${icon(ic)}</div>
+    <h3 id="dlg-t">${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}
+    <div class="dlg-act"><button class="ghost" data-a="0">Annuler</button><button class="${danger ? 'danger-btn' : 'acc'}" data-a="1">${esc(ok)}</button></div></div>`;
+  d.hidden = false;
+  $('[data-a="1"]', d).focus();
+  return new Promise((res) => {
+    const done = (v) => { d.hidden = true; document.removeEventListener('keydown', key); res(v); };
+    const key = (e) => { if (e.key === 'Escape') done(false); };
+    document.addEventListener('keydown', key);
+    d.onclick = (e) => { const b = e.target.closest('[data-a]'); if (b) done(b.dataset.a === '1'); else if (e.target === d) done(false); };
+  });
+}
+const closeSheet = () => ($('#sheet').hidden = true);
+const field = (label, name, attrs = '') => `<label>${label}</label><input name="${name}" ${attrs}>`;
+const numField = (label, name, attrs = '') => field(label, name, `type="number" inputmode="numeric" ${attrs}`);
+const kpi = (label, value, cls = '') => `<div class="kpi"><small>${label}</small><b class="${cls}">${value}</b></div>`;
+const hero = (label, amount, cls = '') => `<div class="hero"><span class="eyebrow">${label}</span><b class="${cls}">${fmt(amount)}<sup>${CUR}</sup></b>`;
+const empty = (m) => `<p class="empty">${m}</p>`;
+
+function logout() { api('/logout', { method: 'POST' }).catch(() => {}); localStorage.removeItem('token'); localStorage.removeItem('user'); Object.assign(state, { token: null, user: null }); render(); }
+
+// ---------- Connexion ----------
+async function renderLogin() {
+  $('#tabs').hidden = true;
+  const { setup } = await api('/status');
+  $('#app').innerHTML = `<form class="login">
+    <div class="brand">${LOGO}<h1>Mes Revenus</h1></div>
+    <div style="position:absolute;top:12px;right:12px">${themeBtn()}</div><p class="eyebrow">${setup ? 'Premier lancement — compte administrateur' : 'Carnet de caisse · connexion'}</p>
+    ${setup ? field('Votre nom', 'name', 'required') : ''}
+    ${field('Téléphone', 'phone', 'type="tel" inputmode="tel" required autocomplete="username"')}
+    ${field(setup ? 'Mot de passe (4 caractères min.)' : 'Code', 'pin', `type="password" required class="${setup ? '' : 'pin'}" autocomplete="current-password"`)}
+    <button class="full acc">${setup ? 'Créer le compte' : 'Entrer'}</button></form>`;
+  $('form').onsubmit = safe(async (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    if (setup) await api('/setup', { body: d });
+    const r = await api('/login', { body: d });
+    localStorage.token = r.token; localStorage.user = JSON.stringify(r.user);
+    Object.assign(state, { token: r.token, user: r.user, tab: 'home' });
+    render();
+  });
+}
+
+// ---------- Admin ----------
+const TABS = [['home', 'home', 'Bilan'], ['budget', 'budget', 'Budget'], ['taxis', 'moto', 'Taxis'], ['drivers', 'users', 'Équipe']];
+// Web large = tableau de bord pro ; APK (Capacitor) ou petit écran = interface mobile.
+const isDesk = () => !window.Capacitor && matchMedia('(min-width: 960px)').matches;
+function renderTabs() {
+  const n = $('#tabs'), desk = isDesk(); n.hidden = false;
+  n.innerHTML = (desk ? `<div class="side-brand">${LOGO}<span>Mes Revenus<small>Administration</small></span></div><p class="side-sec">Gestion</p>` : '')
+    + TABS.map(([k, i, l]) => `<a href="#" data-t="${k}" class="${state.tab === k ? 'on' : ''}">${icon(i)}${l}${k === 'taxis' && state.notes?.length ? `<i class="nbadge">${state.notes.length}</i>` : ''}</a>`).join('')
+    + (desk ? `<div class="side-user"><i class="avatar">${esc(state.user.name.slice(0, 2).toUpperCase())}</i><span>${esc(state.user.name)}<small>Administrateur</small></span>${themeBtn()}<button class="icon" data-out aria-label="Déconnexion">${icon('out')}</button></div>` : '');
+  n.onclick = (e) => {
+    if (e.target.closest('[data-out]')) { ask('Se déconnecter ?', 'Vous devrez saisir à nouveau votre numéro et votre code.', 'Se déconnecter', false).then((ok) => ok && logout()); return; }
+    const a = e.target.closest('a'); if (!a) return; e.preventDefault(); state.tab = a.dataset.t; render();
+  };
+}
+const monthPicker = () => `<input type="month" class="month" value="${state.month}" onchange="state.month=this.value;render()">`;
+const topBar = (title, extra = '') => `<div class="bar"><h1>${title}</h1>${extra}</div>`;
+const LEVEL = { ok: ['good', 'Budget sain'], attention: ['warn', 'Dépenses en hausse'], lourd: ['bad', 'Dépenses lourdes'] };
+
+// Jauge : graduations = part du revenu dépensée ; repère orange = où vous devriez être à cette date.
+function ticks(spent, income, elapsed, dim, cls) {
+  const N = 40, on = income ? Math.min(N, Math.round((spent / income) * N)) : N, mark = Math.min(N - 1, Math.round((elapsed / dim) * N) - 1);
+  return `<div class="ticks">${Array.from({ length: N }, (_, i) => `<i class="${i < on ? 'on ' + cls : i === mark ? 'mark' : ''}"></i>`).join('')}</div>`;
+}
+
+// Toutes les petites dépenses du jour, additionnées automatiquement.
+const todayBlock = (d) => `<div class="today">
+  <div class="today-head"><span>Aujourd’hui · ${d.todayItems.length} dépense${d.todayItems.length > 1 ? 's' : ''}</span><b class="num ${d.health.todayHeavy ? 'bad' : ''}">${money(d.health.todaySpent)}</b></div>
+  ${d.todayItems.map((e) => `<div class="row sub"><div class="grow">${esc(e.note) || '—'}</div><span class="num">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
+  ${d.health.dailyBudget ? `<small class="mute">Budget du jour ${money(d.health.dailyBudget)} · ${d.health.todaySpent > d.health.dailyBudget ? `dépassé de ${money(d.health.todaySpent - d.health.dailyBudget)}` : `reste ${money(d.health.dailyBudget - d.health.todaySpent)}`}</small>` : ''}
+</div>`;
+function wireToday(d) {
+  $('#quick').onsubmit = safe(async (e) => {
+    e.preventDefault();
+    const x = formData(e.target);
+    await api('/expenses', { body: { ...x, date: today() } });
+    toast(`+${money(x.amount)} · total du jour ${money(d.health.todaySpent + Math.round(+x.amount))}`);
+    render();
+  });
+}
+const delToday = async (e) => {
+  const b = e.target.closest('[data-exp]');
+  if (!b) return false;
+  if (await ask('Supprimer cette dépense ?', 'Le total du jour sera recalculé.')) { await api('/expenses/' + b.dataset.exp, { method: 'DELETE' }); render(); }
+  return true;
+};
+
+async function renderHome() {
+  const d = await api('/dashboard?month=' + state.month);
+  const h = d.health, [lc, lt] = LEVEL[h.level], vc = h.level === 'ok' ? '' : lc;
+  const pct = h.income ? Math.round((h.spent / h.income) * 100) : 100;
+  const days = Array.from({ length: h.dim }, (_, i) => `${state.month}-${String(i + 1).padStart(2, '0')}`);
+  const max = Math.max(1, h.dailyBudget * 1.15, ...days.map((x) => d.byDay[x] || 0));
+  $('#app').innerHTML = `<div class="bar"><span class="eyebrow" style="flex:1">${fmonth(state.month)}</span>${monthPicker()}${themeBtn()}<button class="icon" id="out" aria-label="Déconnexion">${icon('out')}</button></div>
+    ${hero('Reste ce mois', h.left, h.left < 0 ? 'bad' : '')}
+      <span class="verdict ${lc}">${lt}</span>${h.canSpendPerDay != null ? `<span class="mute"> · ${money(h.canSpendPerDay)} / jour possibles</span>` : ''}</div>
+    <form class="quick" id="quick">
+      <input name="amount" type="number" inputmode="numeric" placeholder="Dépense du jour" required>
+      <input name="note" placeholder="pour…">
+      <button aria-label="Ajouter">${icon('plus')}</button>
+    </form>
+    ${todayBlock(d)}
+    ${ticks(h.spent, h.income, h.elapsed, h.dim, lc)}
+    <div class="scale"><span>${pct}% du revenu dépensé</span><span>jour ${h.elapsed}/${h.dim}</span></div>
+    <h2>Le mois</h2>
+    <div class="grid">
+      ${kpi('Revenu', money(h.income))}${kpi('Dépensé', money(h.spent), vc)}
+      ${kpi('Projection fin de mois', money(h.projected), vc)}${kpi('Épargne', h.savingRate + ' %', h.savingRate < 0 ? 'bad' : '')}
+      ${kpi('Moyenne / jour', money(h.avgDaily))}${kpi('Aujourd’hui', money(h.todaySpent), h.todayHeavy ? 'bad' : '')}
+    </div>
+    ${d.advice.length ? `<h2>À retenir <span>${d.advice.length}</span></h2>${d.advice.map((a) => `<div class="alert ${a.t}">${esc(a.m)}</div>`).join('')}` : ''}
+    <h2>Dépenses par jour</h2>
+    <div class="chart">${days.map((x) => `<i title="${fdate(x)} : ${money(d.byDay[x])}" class="${(d.byDay[x] || 0) > h.dailyBudget ? 'over' : ''} ${x === today() ? 'today' : ''}" style="height:${((d.byDay[x] || 0) / max) * 100}%"></i>`).join('')}
+      <div class="limit" style="bottom:${(h.dailyBudget / max) * 100}%"><span>${fmt(h.dailyBudget)}/j</span></div></div>
+    <div class="axis"><span>1</span><span>${Math.ceil(h.dim / 2)}</span><span>${h.dim}</span></div>
+    <h2>Taxis <span>${d.fleet.count}</span></h2>
+    <div class="grid grid3">${kpi('Encaissé', money(d.taxiIncome))}${kpi('Impayés', money(d.fleet.owed), d.fleet.owed ? 'bad' : 'good')}${kpi('Attendu / sem.', money(d.fleet.weekly))}</div>
+    ${d.ranking.length ? `<h2>Sérieux des conducteurs</h2>${d.ranking.map((r) => `<div class="row"><div class="grow">${esc(r.driver || '—')}<small>${esc(r.name)}</small></div>
+      <span class="num ${r.balance < 0 ? 'bad' : 'good'}">${r.balance < 0 ? money(r.balance) : 'à jour'}</span>
+      <span class="bars"><i style="width:${r.score}%"></i></span><span class="score ${r.score >= 95 ? 'good' : r.score >= 80 ? 'warn' : 'bad'}">${r.score}%</span></div>`).join('')}` : ''}`;
+  $('#out').onclick = async () => (await ask('Se déconnecter ?', 'Vous devrez saisir à nouveau votre numéro et votre code.', 'Se déconnecter', false)) && logout();
+  wireToday(d);
+  $('#app').onclick = safe(delToday);
+}
+
+async function renderHomeDesk() {
+  const [d, vs] = await Promise.all([api('/dashboard?month=' + state.month), api('/vehicles')]);
+  const h = d.health, [lc, lt] = LEVEL[h.level], vc = h.level === 'ok' ? '' : lc;
+  const pct = h.income ? Math.round((h.spent / h.income) * 100) : 100;
+  const days = Array.from({ length: h.dim }, (_, i) => `${state.month}-${String(i + 1).padStart(2, '0')}`);
+  const max = Math.max(1, h.dailyBudget * 1.15, ...days.map((x) => d.byDay[x] || 0));
+  $('#app').innerHTML = `<header class="dhead"><div><span class="eyebrow">${fmonth(state.month)} · jour ${h.elapsed}/${h.dim}</span><h1>Bilan</h1></div>
+      <form class="quick" id="quick"><input name="amount" type="number" inputmode="numeric" placeholder="Dépense du jour" required><input name="note" placeholder="pour…"><button aria-label="Ajouter">${icon('plus')}</button></form>
+      ${monthPicker()}</header>
+    <div class="strip">
+      <div class="kpi big"><small>Reste ce mois</small><b class="${h.left < 0 ? 'bad' : ''}">${money(h.left)}</b><span class="verdict ${lc}">${lt}</span></div>
+      ${kpi('Revenu', money(h.income))}${kpi(`Dépensé · ${pct}%`, money(h.spent), vc)}${kpi('Projection fin de mois', money(h.projected), vc)}
+      ${kpi('Moyenne / jour', money(h.avgDaily))}${kpi(h.canSpendPerDay != null ? 'Peut dépenser / jour' : 'Budget / jour', money(h.canSpendPerDay ?? h.dailyBudget), 'acc-t')}
+    </div>
+    <div class="dgrid">
+      <section class="panel"><h2>Dépenses par jour <span>${money(h.spent)}</span></h2>
+        <div class="chart">${days.map((x) => `<i title="${fdate(x)} : ${money(d.byDay[x])}" class="${(d.byDay[x] || 0) > h.dailyBudget ? 'over' : ''} ${x === today() ? 'today' : ''}" style="height:${((d.byDay[x] || 0) / max) * 100}%"></i>`).join('')}
+          <div class="limit" style="bottom:${(h.dailyBudget / max) * 100}%"><span>budget ${fmt(h.dailyBudget)}/j</span></div></div>
+        <div class="axis">${days.filter((_, i) => i % 5 === 0 || i === h.dim - 1).map((x) => `<span>${+x.slice(8)}</span>`).join('')}</div>
+        ${ticks(h.spent, h.income, h.elapsed, h.dim, lc)}
+        <div class="scale"><span>${pct}% du revenu dépensé</span><span>repère orange = rythme normal à cette date</span></div>
+      </section>
+      <aside class="panel">${todayBlock(d)}<h2>À retenir <span>${d.advice.length}</span></h2>
+        ${d.advice.map((a) => `<div class="alert ${a.t}">${esc(a.m)}</div>`).join('') || empty('Rien à signaler.')}
+        <h2>Ce mois</h2>
+        <div class="grid">${kpi('Épargne', h.savingRate + ' %', h.savingRate < 0 ? 'bad' : '')}${kpi('Aujourd’hui', money(h.todaySpent), h.todayHeavy ? 'bad' : '')}
+          ${kpi('Taxis encaissé', money(d.taxiIncome))}${kpi('Impayés taxis', money(d.fleet.owed), d.fleet.owed ? 'bad' : 'good')}</div>
+      </aside>
+    </div>
+    <section class="panel"><h2>Flotte <span>${d.fleet.count} véhicules · ${money(d.fleet.weekly)} attendus / sem.</span></h2>${taxiTable(vs)}</section>`;
+  wireToday(d);
+  $('#app').onclick = safe(async (e) => { if (await delToday(e)) return; const c = e.target.closest('[data-v]'); if (c) vehicleDetail(vs.find((v) => v.id == c.dataset.v)); });
+}
+
+async function renderBudget() {
+  const [inc, exp] = await Promise.all([api('/incomes?month=' + state.month), api('/expenses?month=' + state.month)]);
+  const tInc = inc.reduce((s, x) => s + x.amount, 0), tExp = exp.reduce((s, x) => s + x.amount, 0);
+  const byDay = {};
+  for (const e of exp) (byDay[e.date] ||= []).push(e);
+  $('#app').innerHTML = `${topBar('Budget', monthPicker())}<div class="cols"><section>
+    <h2>Revenus <span>${money(tInc)}</span></h2>
+    ${inc.map((i) => `<div class="row"><div class="grow">${esc(i.source)}</div><span class="num good">+${money(i.amount)}</span><button class="del" data-inc="${i.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucune source ce mois.')}
+    <div class="bar" style="margin-top:4px"><button class="ghost" id="addInc">Ajouter une source</button>${inc.length ? '' : '<button class="ghost" id="copyInc">Reprendre le mois précédent</button>'}</div>
+    <p class="mute" style="font-size:12px;margin-top:14px">Les versements des taxis s’ajoutent automatiquement au revenu du bilan.</p></section><section>
+    <h2>Dépenses <span>${money(tExp)}</span></h2>
+    <button class="ghost" id="addExp">Ajouter une dépense</button>
+    ${Object.entries(byDay).map(([day, list]) => `<div class="row day"><span class="grow">${fdate(day)}</span><span class="num">${money(list.reduce((s, x) => s + x.amount, 0))}</span></div>
+      ${list.map((e) => `<div class="row sub"><div class="grow">${esc(e.note) || '—'}</div><span class="num">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}`).join('') || empty('Aucune dépense.')}</section></div>`;
+  $('#addInc').onclick = () => sheet(`<form><h1>Source de revenu</h1>${field('Source (salaire, loyer…)', 'source', 'required')}${numField('Montant mensuel', 'amount', 'required')}<button class="full">Ajouter</button></form>`,
+    async (d) => { await api('/incomes', { body: { ...d, month: state.month } }); closeSheet(); render(); });
+  $('#copyInc') && ($('#copyInc').onclick = safe(async () => { const r = await api('/incomes/copy', { body: { from: prevMonth(state.month), to: state.month } }); toast(`${r.copied} source(s) reprise(s)`); render(); }));
+  $('#addExp').onclick = () => sheet(`<form><h1>Dépense</h1>${numField('Montant', 'amount', 'required')}${field('Pour', 'note')}${field('Date', 'date', `type="date" value="${today()}" required`)}<button class="full">Ajouter</button></form>`,
+    async (d) => { await api('/expenses', { body: d }); closeSheet(); render(); });
+  $('#app').onclick = safe(async (e) => {
+    const b = e.target.closest('[data-inc],[data-exp]');
+    if (!b || !(await ask('Supprimer cette ligne ?', 'Le montant sera retiré du budget.'))) return;
+    await api(b.dataset.inc ? '/incomes/' + b.dataset.inc : '/expenses/' + b.dataset.exp, { method: 'DELETE' });
+    render();
+  });
+}
+
+const statusBadge = (s) => s.balance < 0
+  ? `<span class="badge bad">Doit ${money(-s.balance)}</span>`
+  : `<span class="badge good">${s.balance > 0 ? 'Avance ' + money(s.balance) : 'Soldé'}</span>`;
+const oilBadge = (v) => v.status.oil?.due ? '<span class="badge warn">Vidange</span>' : '';
+const plate = (v) => (v.plate ? `<span class="plate">${esc(v.plate)}</span>` : '');
+
+// Tableau de flotte (desktop) : une ligne par véhicule, montants en Ar.
+const taxiTable = (vs) => vs.length ? `<table class="tbl"><thead><tr><th>Véhicule</th><th>Conducteur</th><th class="r">Versement / sem.</th><th class="r">Dû</th><th class="r">Payé</th><th class="r">Reste</th><th class="r">Retard</th><th>Sérieux</th><th>Vidange</th></tr></thead><tbody>
+  ${vs.map((v) => { const s = v.status, o = s.oil; return `<tr class="tap" data-v="${v.id}">
+    <td><span class="tcell">${icon(v.type)}<b>${esc(v.name)}</b>${plate(v)}</span></td><td>${esc(v.driver_name || '—')}</td>
+    <td class="r num">${fmt(v.weekly_amount)}</td><td class="r num">${fmt(s.due)}</td><td class="r num good">${fmt(s.paid)}</td>
+    <td class="r num ${s.balance < 0 ? 'bad' : 'good'}">${s.balance < 0 ? fmt(-s.balance) : s.balance > 0 ? '+' + fmt(s.balance) : 'soldé'}</td>
+    <td class="r num ${s.lateDays ? 'bad' : 'mute'}">${s.lateDays ? s.lateDays + ' j' : '—'}</td>
+    <td><span class="bars"><i style="width:${s.score}%"></i></span> <span class="num ${s.score >= 95 ? 'good' : s.score >= 80 ? 'warn' : 'bad'}">${s.score}%</span></td>
+    <td>${!o ? '<span class="mute">—</span>' : o.due ? '<span class="badge warn">À faire</span>' : `<span class="num mute">${o.kmLeft != null ? fmt(o.kmLeft) + ' km' : 'OK'}</span>`}</td></tr>`; }).join('')}</tbody></table>` : empty('Aucun taxi. Ajoutez une moto ou un vélo.');
+
+async function renderTaxis() {
+  const vs = await api('/vehicles');
+  $('#app').innerHTML = `${topBar('Taxis', `<button class="acc" id="addV">${icon('plus')}Ajouter</button>`)}
+    ${isDesk() ? taxiTable(vs) : vs.map((v) => `<div class="taxi" data-v="${v.id}"><div class="ic">${icon(v.type)}</div>
+      <div class="grow" style="flex:1;min-width:0"><b>${esc(v.name)}</b>${plate(v)}<br><small class="mute">${esc(v.driver_name || 'Sans conducteur')} · ${money(v.weekly_amount)}/sem.</small></div>
+      <div style="text-align:right;display:grid;gap:4px;justify-items:end">${statusBadge(v.status)}${oilBadge(v)}</div></div>`).join('') || empty('Aucun taxi. Ajoutez une moto ou un vélo.')}`;
+  $('#addV').onclick = () => vehicleForm();
+  $('#app').onclick = (e) => { const c = e.target.closest('[data-v]'); if (c) vehicleDetail(vs.find((v) => v.id == c.dataset.v)); };
+}
+
+async function vehicleForm(v = { type: 'moto', start_date: today() }) {
+  const drivers = await api('/drivers');
+  const moto = v.type === 'moto';
+  sheet(`<form><h1>${v.id ? 'Modifier' : 'Nouveau taxi'}</h1>
+    ${v.id ? '' : `<label>Type</label><select name="type" id="vt"><option value="moto">Moto</option><option value="velo">Vélo</option></select>`}
+    ${field('Nom', 'name', `required value="${esc(v.name)}" placeholder="Moto 1"`)}
+    <label>Conducteur</label><select name="driver_id"><option value="">— Aucun —</option>${drivers.map((d) => `<option value="${d.id}" ${d.id === v.driver_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>
+    <div class="grid" style="border:0"><div>${numField('Versement / semaine', 'weekly_amount', `required value="${v.weekly_amount ?? ''}"`)}</div>
+      <div>${field('Début du contrat', 'start_date', `type="date" required value="${v.start_date}"`)}</div></div>
+    <div id="motoF" ${moto ? '' : 'hidden'}>
+      <div class="grid" style="border:0"><div>${field('Immatriculation', 'plate', `value="${esc(v.plate)}"`)}</div><div>${field('Marque / modèle', 'model', `value="${esc(v.model)}"`)}</div>
+      </div><h2>Configuration vidange</h2><div class="grid" style="border:0">
+      <div>${numField('Vidange tous les (km)', 'oil_interval_km', `value="${v.oil_interval_km ?? 2000}"`)}</div><div><label>Et/ou tous les</label><select name="oil_interval_days">${oilFreq(v.oil_interval_days ?? 30)}</select></div>
+      <div>${numField('Km actuel', 'current_km', `value="${v.current_km ?? 0}"`)}</div><div>${numField('Km dernière vidange', 'last_oil_km', `value="${v.last_oil_km ?? 0}"`)}</div>
+      <div>${field('Date dernière vidange', 'last_oil_date', `type="date" value="${v.last_oil_date || today()}"`)}</div></div>
+    </div>
+    <button class="full">Enregistrer</button></form>`,
+  async (d) => { await api(v.id ? '/vehicles/' + v.id : '/vehicles', { method: v.id ? 'PUT' : 'POST', body: d }); closeSheet(); render(); });
+  $('#vt') && ($('#vt').onchange = (e) => ($('#motoF').hidden = e.target.value !== 'moto'));
+}
+
+const FREQ = [[0, 'Pas de rappel date'], [14, '2 semaines'], [21, '3 semaines'], [30, '1 mois'], [45, '1 mois ½'], [60, '2 mois'], [90, '3 mois']];
+const oilFreq = (cur) => (FREQ.some(([d]) => d === cur) ? FREQ : [...FREQ, [cur, `${cur} jours`]]).map(([d, l]) => `<option value="${d}" ${d === cur ? 'selected' : ''}>${l}</option>`).join('');
+const oilDate = (v, o) => o.nextDate ? `<div class="row">${icon('drop')}<div class="grow">Prochaine date <b class="num ${o.daysLeft <= 0 ? 'bad' : o.byDays ? 'warn' : ''}">${fdate(o.nextDate)}</b><small>${o.daysLeft > 0 ? `dans ${o.daysLeft} j` : o.daysLeft === 0 ? 'aujourd’hui' : `dépassée de ${-o.daysLeft} j`} · dernière vidange le ${fdate(v.last_oil_date)}</small></div></div>` : '';
+
+function vehicleDetail(v) {
+  const s = v.status, o = s.oil;
+  sheet(`<div class="bar"><div class="taxi" style="border:0;padding:0;flex:1;cursor:default"><div class="ic">${icon(v.type)}</div><div><h1>${esc(v.name)}${plate(v)}</h1><small class="mute">${esc(v.driver_name || 'Sans conducteur')}${v.model ? ' · ' + esc(v.model) : ''}</small></div></div><button class="ghost" id="edit">Modifier</button></div>
+    ${hero(s.balance < 0 ? 'Reste à payer' : 'Avance', Math.abs(s.balance), s.balance < 0 ? 'bad' : 'good')}
+      <span class="mute">${money(v.weekly_amount)}/sem. depuis ${fdate(v.start_date)}${s.lastPayment ? ` · dernier versement ${fdate(s.lastPayment)}` : ''}</span></div>
+    <div class="grid grid3">${kpi(`Dû · ${s.days} j`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.lateDays ? `${s.lateDays} j` : '—', s.lateDays ? 'bad' : '')}</div>
+    <form class="quick" id="pay" style="margin-top:12px"><input name="amount" type="number" inputmode="numeric" placeholder="Versement reçu" required><input name="date" type="date" value="${today()}"><button aria-label="Ajouter">${icon('plus')}</button></form>
+    ${o ? `<h2>Vidange ${o.due ? '<span class="warn">à faire</span>' : '<span class="good">OK</span>'}</h2>
+      <div class="row">${icon('drop')}<div class="grow">${o.nextKm != null ? `Prochaine vidange à <b class="num">${fmt(o.nextKm)} km</b>` : 'Intervalle de vidange non défini'}<small>${o.kmLeft != null ? (o.kmLeft > 0 ? `encore ${fmt(o.kmLeft)} km` : `dépassée de ${fmt(-o.kmLeft)} km`) + ' · ' : ''}compteur ${fmt(v.current_km)} km · tous les ${fmt(v.oil_interval_km)} km</small></div><button class="ghost" id="km">Km</button></div>${oilDate(v, o)}
+      <form class="quick oilq" id="oil"><input name="km" type="number" inputmode="numeric" placeholder="Km actuel" value="${v.current_km || ''}" required><input name="cost" type="number" inputmode="numeric" placeholder="Coût vidange"><button aria-label="Vidange faite">${icon('plus')}</button></form>
+      ${(v.oils || []).map((c) => `<div class="row sub"><div class="grow">${fdate(c.date)}<small>${fmt(c.km)} km</small></div><span class="num">${c.cost ? money(c.cost) : '—'}</span></div>`).join('')}` : ''}
+    <h2>Versements <span>${v.payments.length}</span></h2>${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div><span class="num">${money(p.amount)}</span><button class="del" data-p="${p.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucun versement.')}
+    <button class="ghost danger" id="delV" style="margin-top:12px">Supprimer ce taxi</button>`);
+  const reload = async () => { const all = await api('/vehicles'); render(); vehicleDetail(all.find((x) => x.id === v.id)); };
+  $('#edit').onclick = () => vehicleForm(v);
+  $('#pay').onsubmit = safe(async (e) => { e.preventDefault(); await api(`/vehicles/${v.id}/payments`, { body: formData(e.target) }); toast('Versement enregistré'); reload(); });
+  $('#km') && ($('#km').onclick = () => sheet(`<form><h1>Kilométrage</h1>${numField('Km compteur', 'current_km', `required value="${v.current_km}"`)}<button class="full">Enregistrer</button></form>`,
+    async (d) => { await api('/vehicles/' + v.id, { method: 'PUT', body: d }); reload(); }));
+  $('#oil') && ($('#oil').onsubmit = safe(async (e) => { e.preventDefault(); const r = await api(`/vehicles/${v.id}/oil`, { body: formData(e.target) }); toast(r.nextKm != null ? `Vidange enregistrée · prochaine à ${fmt(r.nextKm)} km` : 'Vidange enregistrée'); reload(); }));
+  $('#delV').onclick = safe(async () => { if (!(await ask('Supprimer ce taxi ?', 'Le véhicule, ses versements et son historique de vidange seront effacés.'))) return; await api('/vehicles/' + v.id, { method: 'DELETE' }); closeSheet(); render(); });
+  $('.sheet-body').addEventListener('click', safe(async (e) => { const b = e.target.closest('[data-p]'); if (b && (await ask('Supprimer ce versement ?', 'Le reste à payer sera recalculé.'))) { await api('/payments/' + b.dataset.p, { method: 'DELETE' }); reload(); } }));
+}
+
+async function renderDrivers() {
+  const ds = await api('/drivers');
+  $('#app').innerHTML = `${topBar('Équipe', `<button class="acc" id="addD">${icon('plus')}Ajouter</button>`)}
+    ${ds.map((d) => `<div class="row tap" data-d="${d.id}"><div class="grow"><b>${esc(d.name)}</b><small class="num">${esc(d.phone)}</small></div><span class="mute">${icon('next')}</span></div>`).join('') || empty('Aucun conducteur.')}
+    <p class="mute" style="font-size:12px;margin-top:14px">Chaque conducteur se connecte avec son numéro et son code à 4 chiffres.</p>`;
+  const form = (d = {}) => sheet(`<form><h1>${d.id ? 'Modifier' : 'Nouveau conducteur'}</h1>${field('Nom', 'name', `required value="${esc(d.name)}"`)}${field('Téléphone', 'phone', `type="tel" required value="${esc(d.phone)}"`)}
+    ${field(d.id ? 'Nouveau code (vide = inchangé)' : 'Code à 4 chiffres', 'pin', `inputmode="numeric" pattern="\\d{4}" maxlength="4" class="pin" ${d.id ? '' : 'required'}`)}
+    <button class="full">Enregistrer</button>${d.id ? '<button type="button" class="ghost danger" id="delD" style="margin-top:8px">Supprimer ce conducteur</button>' : ''}</form>`,
+  async (x) => { await api(d.id ? '/drivers/' + d.id : '/drivers', { method: d.id ? 'PUT' : 'POST', body: x }); closeSheet(); render(); });
+  $('#addD').onclick = () => form();
+  $('#app').onclick = (e) => {
+    const r = e.target.closest('[data-d]'); if (!r) return;
+    const d = ds.find((x) => x.id == r.dataset.d); form(d);
+    $('#delD').onclick = safe(async () => { if (!(await ask('Supprimer ce conducteur ?', 'Son compte sera supprimé et ses véhicules n’auront plus de conducteur.'))) return; await api('/drivers/' + d.id, { method: 'DELETE' }); closeSheet(); render(); });
+  };
+}
+
+// ---------- Conducteur ----------
+async function renderDriver() {
+  $('#tabs').hidden = true;
+  const vs = await api('/driver/vehicles');
+  $('#app').innerHTML = `<div class="bar"><span class="eyebrow" style="flex:1">Bonjour ${esc(state.user.name)}</span>${themeBtn()}<button class="icon" id="out" aria-label="Déconnexion">${icon('out')}</button></div>
+    ${(state.notes || []).map((n) => `<div class="alert ${n.t}">${esc(n.m)}</div>`).join('')}
+    ${vs.map((v) => { const s = v.status, o = s.oil; return `<section style="margin-bottom:28px">
+      <div class="taxi" style="cursor:default"><div class="ic">${icon(v.type)}</div><div class="grow" style="flex:1"><b>${esc(v.name)}</b>${plate(v)}<br><small class="mute">${money(v.weekly_amount)} / semaine</small></div>${statusBadge(s)}</div>
+      ${hero(s.balance < 0 ? 'Reste à payer' : 'Tout est payé', Math.abs(s.balance), s.balance < 0 ? 'bad' : 'good')}${s.balance > 0 ? '<span class="good">d’avance</span>' : ''}</div>
+      <div class="grid grid3">${kpi(`Dû · ${s.days} j`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.lateDays ? `${s.lateDays} j` : '—', s.lateDays ? 'bad' : '')}</div>
+      ${o ? `<h2>Vidange ${o.due ? '<span class="warn">bientôt</span>' : '<span class="good">OK</span>'}</h2>
+        <div class="row">${icon('drop')}<div class="grow">${fmt(o.kmSince)} km depuis la dernière<small>compteur ${fmt(v.current_km)} km</small></div></div>${oilDate(v, o)}
+        <form class="quick" data-km="${v.id}"><input name="km" type="number" inputmode="numeric" placeholder="Nouveau km compteur" required><button>OK</button></form>` : ''}
+      <h2>Mes versements <span>${v.payments.length}</span></h2>${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div><span class="num">${money(p.amount)}</span></div>`).join('') || empty('Aucun versement.')}
+    </section>`; }).join('') || empty('Aucun véhicule assigné.')}`;
+  $('#out').onclick = logout;
+  document.querySelectorAll('[data-km]').forEach((f) => (f.onsubmit = safe(async (e) => { e.preventDefault(); await api('/driver/km', { body: { vehicle_id: f.dataset.km, km: f.km.value } }); toast('Km mis à jour'); render(); })));
+}
+
+// Rappels vidange + versement (admin et conducteur) : popup à l'ouverture quand ils changent,
+// notification système si l'onglet est en arrière-plan, notification locale quotidienne dans l'APK.
+const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { } };
+const noteTitle = (n) => `Mes Revenus · ${n} rappel${n > 1 ? 's' : ''}`;
+async function apkNotes(notes) {
+  const ln = window.Capacitor?.Plugins?.LocalNotifications;
+  if (!ln) return;
+  // shortcut: contenu figé à la dernière ouverture de l'app ; pour du temps réel app fermée, passer au push serveur (FCM).
+  await ln.cancel({ notifications: [{ id: 1 }] }).catch(() => { });
+  if (!notes.length || (await ln.requestPermissions()).display !== 'granted') return;
+  await ln.schedule({ notifications: [{ id: 1, title: noteTitle(notes.length), body: notes.map((n) => n.m).join('\n'), schedule: { on: { hour: 8, minute: 0 }, allowWhileIdle: true } }] });
+}
+async function checkNotes() {
+  const notes = await api('/notifications').catch(() => null);
+  if (!notes) return;
+  state.notes = notes;
+  apkNotes(notes).catch(() => { });
+  const key = 'notesSeen:' + state.user.id, sig = today() + notes.map((n) => n.m).join('|');
+  if (!notes.length || store(key) === sig) return;
+  store(key, sig);
+  if (document.hidden) {
+    if (window.Notification?.permission === 'granted') new Notification(noteTitle(notes.length), { body: notes.map((n) => n.m).join('\n'), icon: 'icon.svg', tag: 'rappels' });
+    return;
+  }
+  const admin = state.user.role === 'admin', oilOnly = notes.every((n) => n.kind === 'oil');
+  ask(oilOnly ? 'Vidange à prévoir' : 'Rappels', notes.map((n) => n.m).join('\n'), admin ? 'Voir les taxis' : 'Compris', false, oilOnly ? 'drop' : 'moto').then((ok) => {
+    // clic = geste utilisateur : seul moment où le navigateur accepte de demander la permission
+    if (window.Notification?.permission === 'default' && !window.Capacitor) Notification.requestPermission();
+    if (ok && admin && state.tab !== 'taxis') { state.tab = 'taxis'; render(); }
+  });
+}
+setInterval(() => state.token && checkNotes().then(() => state.user?.role === 'admin' && renderTabs()), 30 * 60 * 1000);
+
+const render = safe(async () => {
+  $('#app').onclick = null;
+  if (!state.token) { document.body.classList.remove('desk'); return renderLogin(); }
+  document.body.classList.toggle('desk', state.user.role === 'admin' && isDesk());
+  await checkNotes(); // la popup elle-même n'est pas attendue
+  if (state.user.role === 'driver') return renderDriver();
+  renderTabs();
+  await { home: isDesk() ? renderHomeDesk : renderHome, budget: renderBudget, taxis: renderTaxis, drivers: renderDrivers }[state.tab]();
+});
+matchMedia('(min-width: 960px)').addEventListener('change', render);
+render();

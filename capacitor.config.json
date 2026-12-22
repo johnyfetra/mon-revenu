@@ -1,0 +1,6 @@
+{
+  "appId": "com.mesrevenus.app",
+  "appName": "Mes Revenus",
+  "webDir": "public",
+  "server": { "url": "https://VOTRE-SERVEUR.com", "cleartext": false }
+}

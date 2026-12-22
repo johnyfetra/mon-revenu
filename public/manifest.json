@@ -1,0 +1,9 @@
+{
+  "name": "Mes Revenus",
+  "short_name": "Revenus",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f2eee6",
+  "theme_color": "#1a1814",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
