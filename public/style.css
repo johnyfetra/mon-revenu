@@ -19,7 +19,7 @@
 [hidden] { display: none !important; }
 * { box-sizing: border-box; margin: 0; }
 html, body { background: var(--paper); color: var(--ink); font: 14px/1.4 var(--sans); -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; }
-#app { padding: 14px 16px calc(78px + env(safe-area-inset-bottom)); max-width: 560px; margin: auto; }
+#app { padding: calc(14px + env(safe-area-inset-top)) 16px calc(78px + env(safe-area-inset-bottom)); max-width: 560px; margin: auto; }
 svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
 /* typo */

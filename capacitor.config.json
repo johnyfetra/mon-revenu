@@ -11,5 +11,8 @@
       "launchShowDuration": 800,
       "backgroundColor": "#0d182a"
     }
+  },
+  "android": {
+    "adjustMarginsForEdgeToEdge": "force"
   }
 }
