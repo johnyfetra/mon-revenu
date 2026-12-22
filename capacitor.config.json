@@ -1,7 +1,7 @@
 {
   "appId": "com.mesrevenus.app",
   "appName": "Mon Revenu",
-  "webDir": "public",
+  "webDir": "www",
   "server": {
     "url": "https://mon-revenu.vercel.app",
     "cleartext": false

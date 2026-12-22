@@ -2,3 +2,4 @@ android
 scripts
 *.db*
 .env*
+www
