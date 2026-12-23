@@ -10,20 +10,21 @@ const fmonth = (m) => new Date(m + '-01T00:00').toLocaleDateString('fr-FR', { mo
 const prevMonth = (m) => { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
 // Icônes au trait, dessinées pour l'app (grille 24).
+// Icônes au trait arrondi (style iOS), 24×24
 const ICONS = {
-  edit: '<path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/>',
-  download: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>',
-  home: '<path d="M3 20h18M6 17v-5M11 17V6M16 17v-8M20 17V4"/>',
-  budget: '<rect x="3" y="6" width="18" height="13"/><path d="M3 10h18M15 15h3M7 3h10"/>',
-  moto: '<circle cx="5" cy="17" r="3"/><circle cx="19" cy="17" r="3"/><path d="M5 17l4-6h6l4 6M9 11L7 8H4M15 11l1.5-4H20"/>',
-  velo: '<circle cx="5.5" cy="17" r="3.5"/><circle cx="18.5" cy="17" r="3.5"/><path d="M5.5 17L9 9h6l3.5 8M9 9l3 8 3-8M7.5 6h3M15 9l-1-3h2.5"/>',
-  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 010 7M18.5 14.8c1.6.8 2.6 2.6 3 5.2"/>',
-  out: '<path d="M14 4h6v16h-6M10 8l-4 4 4 4M6 12h10"/>',
+  edit: '<path d="M4 20h4L18.5 9.5a2.1 2.1 0 00-3-3L5 17v3z"/><path d="M14 8l2 2"/>',
+  download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/>',
+  home: '<rect x="3.5" y="12" width="4" height="8" rx="1.5"/><rect x="10" y="7" width="4" height="13" rx="1.5"/><rect x="16.5" y="3.5" width="4" height="16.5" rx="1.5"/>',
+  budget: '<path d="M4 8V7a2 2 0 012-2h11.5"/><rect x="3" y="8" width="18" height="12" rx="3"/><circle cx="16.5" cy="14" r="1.2"/>',
+  moto: '<circle cx="5.5" cy="16.5" r="3.2"/><circle cx="18.5" cy="16.5" r="3.2"/><path d="M5.5 16.5h5.5l2.5-5.5h3l2 5.5M14.5 6h2.5l1.2 5M8 11h5.5"/>',
+  velo: '<circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5L9 9h6l3.5 7.5M9 9l3 7.5L15 9M8 6h3M14.5 9l-1-3H16"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 010 6.8M18.5 14.8c1.6.8 2.6 2.6 3 5.2"/>',
+  out: '<path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h9"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   x: '<path d="M7 7l10 10M17 7L7 17"/>',
-  drop: '<path d="M12 3s6 7 6 11a6 6 0 01-12 0c0-4 6-11 6-11z"/>',
-  next: '<path d="M9 6l6 6-6 6"/>',
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  drop: '<path d="M12 3.5s6 6.6 6 10.5a6 6 0 01-12 0c0-3.9 6-10.5 6-10.5z"/>',
+  next: '<path d="M9.5 6l6 6-6 6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6L6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>',
 };
 const LOGO = '<img class="logo" src="logo.png" alt="">';

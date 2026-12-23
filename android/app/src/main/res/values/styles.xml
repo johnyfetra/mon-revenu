@@ -13,11 +13,12 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
-        <!-- fond derrière la barre de statut / navigation (marges edge-to-edge) : bleu nuit, icônes claires -->
-        <item name="android:windowBackground">@color/ic_launcher_background</item>
-        <item name="android:statusBarColor">@color/ic_launcher_background</item>
-        <item name="android:navigationBarColor">@color/ic_launcher_background</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <!-- fond derrière les barres Android = fond de l'app (gris iOS le jour, noir la nuit) -->
+        <item name="android:windowBackground">@color/bars</item>
+        <item name="android:statusBarColor">@color/bars</item>
+        <item name="android:navigationBarColor">@color/bars</item>
+        <item name="android:windowLightStatusBar">@bool/light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/light_bars</item>
     </style>
 
 
