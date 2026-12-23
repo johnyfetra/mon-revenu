@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS promos (id SERIAL PRIMARY KEY, vehicle_id INTEGER REF
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fixed_expenses (id SERIAL PRIMARY KEY, label TEXT NOT NULL, amount INTEGER NOT NULL, day INTEGER, active INTEGER NOT NULL DEFAULT 1);
 ALTER TABLE expenses ADD COLUMN IF NOT EXISTS fixed_id INTEGER REFERENCES fixed_expenses(id);
+-- Rentrée d'argent ponctuelle (once=1, datée) : comptée dans le revenu du mois, jamais recopiée au mois suivant
+ALTER TABLE incomes ADD COLUMN IF NOT EXISTS once INTEGER DEFAULT 0;
+ALTER TABLE incomes ADD COLUMN IF NOT EXISTS date TEXT;
 CREATE INDEX IF NOT EXISTS payments_vehicle ON payments(vehicle_id);
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
 `;
@@ -164,15 +167,17 @@ A.use(auth('admin'));
 
 A.get('/incomes', async (req, res) => res.json(await q('SELECT * FROM incomes WHERE month=? ORDER BY id', req.query.month)));
 A.post('/incomes', async (req, res) => {
-  const { month, source } = req.body, amount = int(req.body.amount);
-  if (!isMonth(month) || !source || !(amount >= 0)) return bad(res, 'Mois, source et montant requis');
-  res.json(await one('INSERT INTO incomes (month,source,amount) VALUES (?,?,?) RETURNING *', month, source, amount));
+  const once = req.body.once ? 1 : 0, amount = int(req.body.amount);
+  const source = String(req.body.source || (once ? 'Rentrée d’argent' : '')).trim().slice(0, 80);
+  const date = once ? req.body.date || today() : null, month = once ? String(date).slice(0, 7) : req.body.month;
+  if ((once && !isDate(date)) || !isMonth(month) || !source || !(amount > 0)) return bad(res, 'Mois, source et montant requis');
+  res.json(await one('INSERT INTO incomes (month,source,amount,once,date) VALUES (?,?,?,?,?) RETURNING *', month, source, amount, once, date));
 });
 // Copie les sources du mois précédent (revenus récurrents)
 A.post('/incomes/copy', async (req, res) => {
   const { from, to } = req.body;
   if (!isMonth(from) || !isMonth(to)) return bad(res, 'Mois invalides');
-  const n = await run('INSERT INTO incomes (month,source,amount) SELECT ?,source,amount FROM incomes WHERE month=?', to, from);
+  const n = await run('INSERT INTO incomes (month,source,amount) SELECT ?,source,amount FROM incomes WHERE month=? AND coalesce(once,0)=0', to, from);
   res.json({ copied: n });
 });
 A.delete('/incomes/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM incomes WHERE id=?', int(req.params.id))) }));
@@ -412,11 +417,12 @@ A.post('/fixed/:id/pay', async (req, res) => {
 // KPI pour décider
 A.get('/dashboard', async (req, res) => {
   const month = isMonth(req.query.month) ? req.query.month : today().slice(0, 7);
-  const [sources, expenses, { s: taxiIncome }, todayItems, rows, fixed, dailyBudget] = await Promise.all([
+  const [sources, expenses, { s: taxiIncome }, todayItems, todayIncomes, rows, fixed, dailyBudget] = await Promise.all([
     q('SELECT source, amount FROM incomes WHERE month=?', month),
     q('SELECT date, amount, note, fixed_id FROM expenses WHERE substr(date,1,7)=?', month),
     one('SELECT coalesce(sum(amount),0) s FROM payments WHERE substr(date,1,7)=?', month),
     q('SELECT id, amount, note FROM expenses WHERE date=? AND fixed_id IS NULL ORDER BY id DESC', today()),
+    q('SELECT id, amount, source FROM incomes WHERE date=? AND once=1 ORDER BY id DESC', today()),
     q(vehiclesQuery),
     fixedOf(month),
     getSetting('daily_budget'),
@@ -447,7 +453,7 @@ A.get('/dashboard', async (req, res) => {
   res.json({
     month, health, sources, taxiIncome, byDay, fleet, advice, fixed,
     // dépenses du jour une par une ; leur somme = health.todaySpent
-    todayItems,
+    todayItems, todayIncomes,
     ranking: vehicles.map((v) => ({ id: v.id, name: v.name, driver: v.driver_name, score: v.status.score, balance: v.status.balance, arrears: v.status.arrears })).sort((a, b) => b.score - a.score),
   });
 });

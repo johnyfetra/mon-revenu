@@ -550,3 +550,9 @@ body:not(.desk) h2 span.good { color: var(--good); } body:not(.desk) h2 span.war
 .chk.on { background: var(--good) !important; border-color: var(--good) !important; }
 .chk svg { width: 16px; height: 16px; stroke-width: 2.6; }
 [data-budget].tap, small.tap { cursor: pointer; }
+
+/* Sélecteur segmenté (iOS) : Dépense / Rentrée d'argent */
+.seg { display: flex; padding: 2px; border-radius: 10px; background: var(--fill, var(--rule2)); margin: 0 0 8px; }
+.seg button { flex: 1; padding: 7px 8px !important; border-radius: 8px !important; background: transparent !important; color: var(--ink) !important; font-size: 14px !important; font-weight: 500 !important; min-height: 0; }
+.seg button.on { background: var(--sheet) !important; font-weight: 600 !important; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+.expq button.inc { background: var(--good) !important; }

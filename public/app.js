@@ -186,14 +186,32 @@ function ticks(spent, income, elapsed, dim, cls) {
 const todayBlock = (d) => `<div class="today">
   <div class="today-head"><span>Aujourd’hui · ${d.todayItems.length} dépense${d.todayItems.length > 1 ? 's' : ''}</span><b class="num ${d.health.todayHeavy ? 'bad' : ''}">${money(d.health.todaySpent)}</b></div>
   ${d.todayItems.map((e) => `<div class="row sub"><div class="grow">${esc(e.note) || '—'}</div><span class="num">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
+  ${(d.todayIncomes || []).map((i) => `<div class="row sub"><div class="grow">${esc(i.source)}<small>rentrée d’argent</small></div><span class="num good">+${money(i.amount)}</span><button class="del" data-inc="${i.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
   ${d.health.dailyBudget ? `<small class="mute tap" data-budget>Budget du jour ${money(d.health.dailyBudget)} · ${d.health.todaySpent > d.health.dailyBudget ? `dépassé de ${money(d.health.todaySpent - d.health.dailyBudget)}` : `reste ${money(d.health.dailyBudget - d.health.todaySpent)}`}</small>` : ''}
 </div>`;
 function wireToday(d) {
-  $('#quick').onsubmit = safe(async (e) => {
+  const f = $('#quick');
+  // Dépense / Rentrée d'argent : même saisie, montant + description
+  const seg = $('.seg', f.parentNode);
+  seg && (seg.onclick = (e) => {
+    const b = e.target.closest('[data-mode]'); if (!b) return;
+    f.dataset.mode = b.dataset.mode;
+    seg.querySelectorAll('[data-mode]').forEach((x) => x.classList.toggle('on', x === b));
+    const inc = b.dataset.mode === 'inc';
+    f.note.placeholder = inc ? 'Description (vente, prime, petit travail…)' : 'Description (café, taxi-be, repas…)';
+    $('button.full', f).innerHTML = `${icon('plus')} ${inc ? 'Ajouter la rentrée' : 'Ajouter la dépense'}`;
+    $('button.full', f).classList.toggle('inc', inc);
+  });
+  f.onsubmit = safe(async (e) => {
     e.preventDefault();
     const x = formData(e.target);
-    await api('/expenses', { body: { ...x, date: today() } });
-    toast(`+${money(x.amount)} · total du jour ${money(d.health.todaySpent + Math.round(+x.amount))}`);
+    if (f.dataset.mode === 'inc') {
+      await api('/incomes', { body: { once: 1, source: x.note, amount: x.amount, date: today() } });
+      toast(`+${money(x.amount)} ajouté au revenu du mois`);
+    } else {
+      await api('/expenses', { body: { ...x, date: today() } });
+      toast(`+${money(x.amount)} · total du jour ${money(d.health.todaySpent + Math.round(+x.amount))}`);
+    }
     render();
   });
 }
@@ -229,8 +247,9 @@ function budgetForm(h) {
 }
 
 const delToday = async (e) => {
-  const b = e.target.closest('[data-exp]');
+  const b = e.target.closest('[data-exp],[data-inc]');
   if (!b) return false;
+  if (b.dataset.inc) { if (await ask('Supprimer cette rentrée ?', 'Le revenu du mois sera recalculé.')) { await api('/incomes/' + b.dataset.inc, { method: 'DELETE' }); render(); } return true; }
   if (await ask('Supprimer cette dépense ?', 'Le total du jour sera recalculé.')) { await api('/expenses/' + b.dataset.exp, { method: 'DELETE' }); render(); }
   return true;
 };
@@ -244,8 +263,9 @@ async function renderHome() {
   $('#app').innerHTML = `<div class="bar"><span class="eyebrow" style="flex:1">${fmonth(state.month)}</span>${monthPicker()}${themeBtn()}<button class="icon" id="out" aria-label="Déconnexion">${icon('out')}</button></div>
     ${hero('Reste ce mois', h.left, h.left < 0 ? 'bad' : '')}
       <span class="verdict ${lc}">${lt}</span>${h.canSpendPerDay != null ? `<span class="mute">${money(h.canSpendPerDay)} / jour possibles jusqu’à la fin du mois</span>` : ''}${h.fixedUnpaid ? `<span class="mute">dont ${money(h.fixedUnpaid)} de dépenses fixes encore à payer</span>` : ''}</div>
-    <h2>Dépense du jour</h2>
-    <form class="expq" id="quick">
+    <h2>Aujourd’hui</h2>
+    <div class="seg"><button type="button" data-mode="exp" class="on">Dépense</button><button type="button" data-mode="inc">Rentrée d’argent</button></div>
+    <form class="expq" id="quick" data-mode="exp">
       <input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" aria-label="Montant" required>
       <input name="note" placeholder="Description (café, taxi-be, repas…)" aria-label="Description" enterkeyhint="done">
       <button class="full">${icon('plus')} Ajouter la dépense</button>
@@ -317,8 +337,8 @@ async function renderBudget() {
   for (const e of exp) (byDay[e.date] ||= []).push(e);
   $('#app').innerHTML = `${topBar('Budget', monthPicker())}<div class="cols"><section>
     <h2>Revenus <span>${money(tInc)}</span></h2>
-    ${inc.map((i) => `<div class="row"><div class="grow">${esc(i.source)}</div><span class="num good">+${money(i.amount)}</span><button class="del" data-inc="${i.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucune source ce mois.')}
-    <div class="bar" style="margin-top:4px"><button class="ghost" id="addInc">Ajouter une source</button>${inc.length ? '' : '<button class="ghost" id="copyInc">Reprendre le mois précédent</button>'}</div>
+    ${inc.map((i) => `<div class="row"><div class="grow">${esc(i.source)}${i.once ? `<small>rentrée ponctuelle · ${fdate(i.date)}</small>` : '<small>chaque mois</small>'}</div><span class="num good">+${money(i.amount)}</span><button class="del" data-inc="${i.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucune source ce mois.')}
+    <div class="bar" style="margin-top:4px"><button class="ghost" id="addInc">Revenu mensuel</button><button class="ghost" id="addOnce">Rentrée ponctuelle</button>${inc.length ? '' : '<button class="ghost" id="copyInc">Reprendre le mois précédent</button>'}</div>
     <p class="mute" style="font-size:12px;margin-top:14px">Les versements des taxis s’ajoutent automatiquement au revenu du bilan.</p>
     <h2>Budget du jour <span>${money(h.dailyBudget)}</span></h2>
     <div class="row tap" data-budget><div class="grow">${h.dailyBudgetChosen ? 'Montant choisi' : 'Automatique'}<small>${h.dailyBudgetChosen ? 'Touchez pour changer ou revenir en automatique' : '(revenu − dépenses fixes) ÷ jours du mois'}</small></div><span class="mute">${icon('next')}</span></div>
@@ -331,6 +351,9 @@ async function renderBudget() {
       ${list.map((e) => `<div class="row sub"><div class="grow">${esc(e.note) || '—'}${e.fixed_id ? ' <span class="badge">fixe</span>' : ''}</div><span class="num">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}`).join('') || empty('Aucune dépense.')}</section></div>`;
   $('#addInc').onclick = () => sheet(`<form><h1>Source de revenu</h1>${field('Source (salaire, loyer…)', 'source', 'required')}${numField('Montant mensuel', 'amount', 'required')}<button class="full">Ajouter</button></form>`,
     async (d) => { await api('/incomes', { body: { ...d, month: state.month } }); closeSheet(); render(); });
+  $('#addOnce').onclick = () => sheet(`<form><h1>Rentrée d’argent</h1>${numField('Montant', 'amount', 'required min="1"')}${field('Description', 'source', 'placeholder="Vente, prime, petit travail…"')}${field('Date', 'date', `type="date" required value="${state.month === today().slice(0, 7) ? today() : state.month + '-01'}"`)}
+    <small class="mute">Comptée dans le revenu du mois de cette date, une seule fois.</small><button class="full">Ajouter</button></form>`,
+    async (d) => { await api('/incomes', { body: { ...d, once: 1 } }); closeSheet(); render(); });
   $('#copyInc') && ($('#copyInc').onclick = safe(async () => { const r = await api('/incomes/copy', { body: { from: prevMonth(state.month), to: state.month } }); toast(`${r.copied} source(s) reprise(s)`); render(); }));
   $('#addExp').onclick = () => sheet(`<form><h1>Dépense</h1>${numField('Montant', 'amount', 'required')}${field('Pour', 'note')}${field('Date', 'date', `type="date" value="${today()}" required`)}<button class="full">Ajouter</button></form>`,
     async (d) => { await api('/expenses', { body: d }); closeSheet(); render(); });
