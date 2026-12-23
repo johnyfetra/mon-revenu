@@ -429,9 +429,9 @@ A.get('/commerce', async (_, res) => {
   // synchro automatique avec Mon Colis à l'ouverture, au plus toutes les 10 min (une erreur n'empêche pas l'affichage)
   let syncError = null;
   if (process.env.MON_COLIS_KEY && Date.now() - int((await getSetting('mc_synced_at')) || 0) > 600000) syncError = await syncMonColis().then(() => null, (e) => e.message);
-  const [items, sales] = await Promise.all([q(`SELECT id, ext_id, title, qty, cost, sale_price, status, bought_at,
-      CASE WHEN photo_v IS NOT NULL THEN '/api/commerce/photo/' || id || '?v=' || photo_v END AS photo_url
-    FROM stock_items WHERE archived=0 ORDER BY bought_at DESC, id DESC`), q('SELECT * FROM sales ORDER BY date DESC, id DESC')]);
+  // (pas de « ? » littéral dans le SQL : toPg le prendrait pour un paramètre)
+  const [rows, sales] = await Promise.all([q('SELECT id, ext_id, title, qty, cost, sale_price, status, bought_at, photo_v FROM stock_items WHERE archived=0 ORDER BY bought_at DESC, id DESC'), q('SELECT * FROM sales ORDER BY date DESC, id DESC')]);
+  const items = rows.map(({ photo_v, ...it }) => ({ ...it, photo_url: photo_v ? `/api/commerce/photo/${it.id}?v=${photo_v}` : null }));
   res.json({ ...commerceStats(items, sales), linked: !!process.env.MON_COLIS_KEY, syncError });
 });
 // Importe / met à jour les articles du compte admin de Mon Colis (coût de revient calculé là-bas). Les ventes restent ici.
