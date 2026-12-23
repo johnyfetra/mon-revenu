@@ -620,7 +620,7 @@ async function renderCommerce() {
     ${c.syncError ? `<p class="alert bad">${esc(c.syncError)}</p>` : ''}
     <section class="bsec">
       <div class="sec-head"><div><h2>Articles <span>${c.items.length}</span></h2><small class="mute">${c.linked ? 'Importés de Mon Colis avec leur coût de revient (article + fret + frais). ' : ''}Touchez un article pour noter une vente.</small></div></div>
-      ${c.items.map((it) => `<div class="row tap" data-it="${it.id}"><div class="grow">${esc(it.title)}<small>${it.sold}/${it.qty} vendu${it.sold > 1 ? 's' : ''} · reste ${it.left} · ${money(it.unit)} / unité${it.status ? ' · ' + esc(it.status) : ''}</small></div>
+      ${c.items.map((it) => `<div class="row tap" data-it="${it.id}"><span class="pimg">${it.photo_url ? `<img src="${esc(it.photo_url)}" alt="" loading="lazy">` : icon('bag')}</span><div class="grow">${esc(it.title)}<small>${it.sold}/${it.qty} vendu${it.sold > 1 ? 's' : ''} · reste ${it.left} · ${money(it.unit)} / unité${it.status ? ' · ' + esc(it.status) : ''}</small></div>
         <div style="text-align:right">${it.left === 0 ? '<span class="badge good">Tout vendu</span>' : `<span class="badge">${it.left} en stock</span>`}<br><small class="num ${it.profit < 0 ? 'bad' : it.profit > 0 ? 'good' : 'mute'}">${it.sold ? (it.profit >= 0 ? '+' : '') + money(it.profit) : '—'}</small></div></div>`).join('')
         || empty(c.linked ? 'Aucun article. Touchez « Mon Colis » pour importer vos achats.' : 'Aucun article. Ajoutez vos achats avec « + Article ».')}
     </section>
@@ -635,12 +635,13 @@ async function renderCommerce() {
 }
 function itemSheet(it) {
   const price = it.sale_price || it.unit;
-  sheet(`<h1>${esc(it.title)}</h1><small class="mute">Acheté le ${fdate(it.bought_at)}${it.status ? ' · ' + esc(it.status) : ''}</small>
+  sheet(`${it.photo_url ? `<img class="pbig" src="${esc(it.photo_url)}" alt="">` : ''}<h1>${esc(it.title)}</h1><small class="mute">Acheté le ${fdate(it.bought_at)}${it.status ? ' · ' + esc(it.status) : ''}</small>
     <div class="grid grid3" style="margin-top:12px">${kpi('Vendus', `${it.sold} / ${it.qty}`)}${kpi('Coût / unité', money(it.unit))}${kpi('Bénéfice', money(it.profit), it.profit < 0 ? 'bad' : 'good')}</div>
     ${it.left ? `<form id="sale"><h2>Nouvelle vente</h2><div class="grid" style="border:0"><div>${numField('Quantité', 'qty', `required min="1" max="${it.left}" value="1"`)}</div><div>${numField('Montant total reçu', 'amount', `required min="0" value="${price}"`)}</div></div>
       ${field('Date', 'date', `type="date" required value="${today()}"`)}<p class="alert" id="sx"></p><button class="full">Enregistrer la vente</button></form>` : '<p class="alert good">Tout est vendu.</p>'}
     <h2>Ventes <span>${it.sales.length}</span></h2>
     ${it.sales.map((x) => `<div class="row"><div class="grow">${x.qty} × · ${fdate(x.date)}<small>bénéfice ${money(x.amount - it.unit * x.qty)}</small></div><span class="num good">+${money(x.amount)}</span><button class="del" data-sd="${x.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucune vente.')}
+    ${it.ext_id ? `<a class="ghost-link" href="https://app-mon-colis.vercel.app/app" target="_blank" rel="noopener">Voir le suivi dans Mon Colis ${icon('next')}</a>` : ''}
     <button class="ghost full danger" id="delIt">Retirer cet article</button>`);
   const f = $('#sale');
   if (f) {

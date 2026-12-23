@@ -51,6 +51,10 @@ CREATE TABLE IF NOT EXISTS stock_items (id SERIAL PRIMARY KEY, ext_id TEXT UNIQU
   sale_price INTEGER, status TEXT, bought_at TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sales (id SERIAL PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES stock_items(id) ON DELETE CASCADE, date TEXT NOT NULL, qty INTEGER NOT NULL, amount INTEGER NOT NULL, note TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS sales_item ON sales(item_id);
+-- photo copiée de Mon Colis (photo_v = empreinte : retéléchargée seulement si elle change)
+ALTER TABLE stock_items ADD COLUMN IF NOT EXISTS photo BYTEA;
+ALTER TABLE stock_items ADD COLUMN IF NOT EXISTS photo_type TEXT;
+ALTER TABLE stock_items ADD COLUMN IF NOT EXISTS photo_v TEXT;
 CREATE INDEX IF NOT EXISTS payments_vehicle ON payments(vehicle_id);
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
 `;
@@ -425,7 +429,9 @@ A.get('/commerce', async (_, res) => {
   // synchro automatique avec Mon Colis à l'ouverture, au plus toutes les 10 min (une erreur n'empêche pas l'affichage)
   let syncError = null;
   if (process.env.MON_COLIS_KEY && Date.now() - int((await getSetting('mc_synced_at')) || 0) > 600000) syncError = await syncMonColis().then(() => null, (e) => e.message);
-  const [items, sales] = await Promise.all([q('SELECT * FROM stock_items WHERE archived=0 ORDER BY bought_at DESC, id DESC'), q('SELECT * FROM sales ORDER BY date DESC, id DESC')]);
+  const [items, sales] = await Promise.all([q(`SELECT id, ext_id, title, qty, cost, sale_price, status, bought_at,
+      CASE WHEN photo_v IS NOT NULL THEN '/api/commerce/photo/' || id || '?v=' || photo_v END AS photo_url
+    FROM stock_items WHERE archived=0 ORDER BY bought_at DESC, id DESC`), q('SELECT * FROM sales ORDER BY date DESC, id DESC')]);
   res.json({ ...commerceStats(items, sales), linked: !!process.env.MON_COLIS_KEY, syncError });
 });
 // Importe / met à jour les articles du compte admin de Mon Colis (coût de revient calculé là-bas). Les ventes restent ici.
@@ -439,14 +445,22 @@ async function syncMonColis() {
   if (!r?.ok) throw new Error(`Mon Colis ne répond pas (${r?.status ?? 'réseau'})`);
   const { articles = [] } = await r.json();
   let added = 0, updated = 0;
+  const photos = [];
   for (const a of articles) {
     if (!a?.id || !a.title || !(a.qty > 0)) continue;
     const row = await one(`INSERT INTO stock_items (ext_id,title,qty,cost,sale_price,status,bought_at) VALUES (?,?,?,?,?,?,?)
       ON CONFLICT (ext_id) DO UPDATE SET title=excluded.title, qty=excluded.qty, cost=excluded.cost, sale_price=excluded.sale_price, status=excluded.status
-      RETURNING (xmax = 0) AS inserted`, 'mc:' + a.id, String(a.title).slice(0, 200), int(a.qty), int(a.costAr) || 0, int(a.salePriceAr) || null,
+      RETURNING id, photo_v, (xmax = 0) AS inserted`, 'mc:' + a.id, String(a.title).slice(0, 200), int(a.qty), int(a.costAr) || 0, int(a.salePriceAr) || null,
       a.freightPending ? `${a.status || 'En route'} · fret à confirmer` : a.status || null, dayOf(a.createdAt || Date.now()));
     row.inserted ? added++ : updated++;
+    if (a.imageV && a.imageV !== row.photo_v) photos.push([row.id, a.id, a.imageV]);
   }
+  // photos nouvelles ou changées, 4 à la fois
+  for (let i = 0; i < photos.length; i += 4) await Promise.all(photos.slice(i, i + 4).map(async ([id, extId, v]) => {
+    const p = await fetch(`${base}/api/export/articles/${extId}/image`, { headers: { authorization: `Bearer ${process.env.MON_COLIS_KEY}` }, signal: AbortSignal.timeout(15000) }).catch(() => null);
+    const type = p?.headers.get('content-type') || '';
+    if (p?.ok && /^image\/(jpeg|png|webp|gif)$/.test(type)) await run('UPDATE stock_items SET photo=?, photo_type=?, photo_v=? WHERE id=?', Buffer.from(await p.arrayBuffer()), type, v, id);
+  }));
   await run('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value', 'mc_synced_at', String(Date.now()));
   return { added, updated };
 }
@@ -512,6 +526,13 @@ A.get('/dashboard', async (req, res) => {
     todayItems, todayIncomes,
     ranking: vehicles.map((v) => ({ id: v.id, name: v.name, driver: v.driver_name, score: v.status.score, balance: v.status.balance, arrears: v.status.arrears })).sort((a, b) => b.score - a.score),
   });
+});
+// Photo d'un article du commerce : l'empreinte v (12 car.) est exigée, l'URL change avec la photo -> cache long
+app.get('/api/commerce/photo/:id', async (req, res) => {
+  await init();
+  const r = await one('SELECT photo, photo_type FROM stock_items WHERE id=? AND photo_v=?', int(req.params.id), String(req.query.v || ''));
+  if (!r?.photo) return res.status(404).end();
+  res.set({ 'content-type': r.photo_type, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' }).send(r.photo);
 });
 // Rappels (vidange + versement) pour l'admin ou le conducteur connecté
 app.get('/api/notifications', auth(), async (req, res) => {
