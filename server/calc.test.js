@@ -7,8 +7,9 @@ test('taxi: dû proratisé, reste et retard', () => {
   const s = vehicleStatus(v, [{ date: '2026-12-03', amount: 30000 }, { date: '2026-12-06', amount: 30000 }], '2026-12-14');
   assert.equal(s.due, 140000); // 14 jours = 2 semaines
   assert.equal(s.paid, 60000);
-  assert.equal(s.balance, -80000);
-  assert.equal(s.lateDays, 8);
+  assert.equal(s.balance, -80000); // reste à payer d'ici la fin de la semaine 2
+  assert.equal(s.arrears, 10000); // semaine 1 (70 000) pas entièrement payée
+  assert.equal(s.lateDays, 1);
   assert.equal(s.lastPayment, '2026-12-06');
   assert.equal(s.oil.due, true);
   assert.equal(s.oil.nextKm, 2000);
@@ -68,6 +69,16 @@ test('entretien : chacun a payé sa part, rien à régler', () => {
 test('entretien daté avant le début du suivi : déjà réglé, sans effet', () => {
   const v = { type: 'moto', start_date: '2026-12-21', weekly_amount: 70000 };
   const s = vehicleStatus(v, [], '2026-12-22', [{ date: '2026-12-17', cost: 40000, owner_share: 50, paid_by: 'owner' }]);
-  assert.equal(s.due, 20000);
+  assert.equal(s.due, 70000);
   assert.equal(s.maintOwed, 0);
+});
+
+test('semaine : 80 000 dus pour la semaine, 25 000 payés -> reste 55 000, pas de retard', () => {
+  const s = vehicleStatus({ type: 'moto', start_date: '2026-12-21', weekly_amount: 80000 }, [{ date: '2026-12-22', amount: 25000 }], '2026-12-23');
+  assert.equal(s.balance, -55000);
+  assert.equal(s.arrears, 0);
+  assert.equal(s.weekEnd, '2026-12-27');
+  assert.equal(s.weekDaysLeft, 4);
+  // semaine 2 : la semaine 1 n'est pas soldée -> retard 55 000
+  assert.equal(vehicleStatus({ type: 'moto', start_date: '2026-12-21', weekly_amount: 80000 }, [{ date: '2026-12-22', amount: 25000 }], '2026-12-28').arrears, 55000);
 });

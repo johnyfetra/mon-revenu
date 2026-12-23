@@ -312,16 +312,17 @@ function oilAlert(v) {
   if (o.byDays) why.push(o.daysLeft > 0 ? `prévue le ${frDate(o.nextDate)} (dans ${o.daysLeft} j)` : o.daysLeft === 0 ? 'prévue aujourd’hui' : `date dépassée de ${-o.daysLeft} j (${frDate(o.nextDate)})`);
   return { kind: 'oil', t: (o.kmLeft != null && o.kmLeft <= 0) || (o.daysLeft != null && o.daysLeft <= 0) ? 'bad' : 'warn', m: `Vidange ${v.name} : ${why.join(' · ')}.`, id: v.id };
 }
-// Rappel versement dès 2 jours de retard (versements tous les 2-4 jours), rouge à partir de 4.
-const LATE_REMIND = 2;
+// Rappel versement : rouge si une semaine terminée n'est pas soldée,
+// orange s'il reste à payer et que la semaine se termine dans REMIND_DAYS jours ou moins.
+const REMIND_DAYS = 2;
 function payAlert(v, forDriver) {
-  const s = v.status;
-  if (s.lateDays < LATE_REMIND) return null;
-  const left = fm(-s.balance);
-  return {
-    kind: 'pay', t: s.lateDays >= 4 ? 'bad' : 'warn', id: v.id,
-    m: forDriver ? `${v.name} : pensez à verser ${left} (retard ~${s.lateDays} j).` : `${v.name} (${v.driver_name || 'sans conducteur'}) : reste ${left} à verser (~${s.lateDays} j de retard).`,
-  };
+  const s = v.status, who = forDriver ? '' : ` (${v.driver_name || 'sans conducteur'})`;
+  if (s.arrears > 0) return { kind: 'pay', t: 'bad', id: v.id, m: forDriver ? `${v.name} : semaine précédente pas soldée, retard ${fm(s.arrears)}.` : `${v.name}${who} : retard ${fm(s.arrears)} sur les semaines passées.` };
+  if (s.balance < 0 && s.weekDaysLeft <= REMIND_DAYS) {
+    const when = s.weekDaysLeft === 0 ? 'aujourd’hui' : `d’ici le ${frDate(s.weekEnd)}`;
+    return { kind: 'pay', t: 'warn', id: v.id, m: forDriver ? `${v.name} : pensez à verser ${fm(-s.balance)} ${when}.` : `${v.name}${who} : reste ${fm(-s.balance)} à verser ${when}.` };
+  }
+  return null;
 }
 const contestAlert = (v) => {
   const n = v.payments.filter((p) => p.confirmed === 0);
@@ -352,7 +353,8 @@ A.get('/dashboard', async (req, res) => {
     count: vehicles.length,
     weekly: vehicles.reduce((s, v) => s + v.weekly_amount, 0),
     owed: vehicles.reduce((s, v) => s + Math.max(0, -v.status.balance), 0),
-    late: vehicles.filter((v) => v.status.balance < 0).length,
+    late: vehicles.filter((v) => v.status.arrears > 0).length,
+    arrears: vehicles.reduce((s, v) => s + v.status.arrears, 0),
     oilDue: vehicles.filter((v) => v.status.oil?.due).length,
   };
 
@@ -367,7 +369,7 @@ A.get('/dashboard', async (req, res) => {
     month, health, sources, taxiIncome, byDay, fleet, advice,
     // dépenses du jour une par une ; leur somme = health.todaySpent
     todayItems,
-    ranking: vehicles.map((v) => ({ id: v.id, name: v.name, driver: v.driver_name, score: v.status.score, balance: v.status.balance })).sort((a, b) => b.score - a.score),
+    ranking: vehicles.map((v) => ({ id: v.id, name: v.name, driver: v.driver_name, score: v.status.score, balance: v.status.balance, arrears: v.status.arrears })).sort((a, b) => b.score - a.score),
   });
 });
 // Rappels (vidange + versement) pour l'admin ou le conducteur connecté

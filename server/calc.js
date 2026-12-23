@@ -25,18 +25,26 @@ export function maintBalance(maint, start) {
   return { credit, owed };
 }
 
-// Dû = versement semaine proratisé par jour depuis la date de début (jour inclus) + part conducteur des entretiens.
+// Par semaine de contrat (à partir de start_date) : le versement de la semaine est dû en entier d'ici la fin de la semaine.
+// - due : semaines commencées × versement + part conducteur des entretiens ; balance < 0 = reste à payer cette semaine
+// - arrears : ce qui manque sur les semaines déjà terminées = vrai retard
 export function vehicleStatus(v, payments, today, maint = []) {
   const days = Math.max(0, daysBetween(v.start_date, today) + 1);
-  const rent = Math.round((v.weekly_amount * days) / 7);
+  const weeks = Math.ceil(days / 7);
+  const weekStart = weeks ? addDays(v.start_date, (weeks - 1) * 7) : v.start_date, weekEnd = addDays(weekStart, 6);
+  const weekDaysLeft = Math.max(0, daysBetween(today, weekEnd)); // 0 = dernier jour de la semaine
+  const rent = weeks * v.weekly_amount;
   const { credit, owed } = maintBalance(maint, v.start_date);
   const due = rent + owed;
   const paid = sum(payments) + credit;
-  const balance = paid - due; // >= 0 : à jour / avance
+  const balance = paid - due; // >= 0 : semaine réglée / avance
+  const arrears = Math.max(0, Math.max(0, weeks - 1) * v.weekly_amount + owed - paid);
   const daily = v.weekly_amount / 7;
-  const lateDays = balance < 0 && daily > 0 ? Math.ceil(-balance / daily) : 0;
+  const lateDays = arrears > 0 && daily > 0 ? Math.ceil(arrears / daily) : 0;
   const lastPayment = payments.map((p) => p.date).sort().at(-1) || null;
-  const score = due > 0 ? Math.min(100, Math.round((paid / due) * 100)) : 100;
+  // sérieux = rythme réel : payé / dû au prorata des jours (pas pénalisé en début de semaine)
+  const pace = Math.round((v.weekly_amount * days) / 7) + owed;
+  const score = pace > 0 ? Math.min(100, Math.round((paid / pace) * 100)) : 100;
 
   let oil = null;
   if (v.type === 'moto') {
@@ -53,7 +61,7 @@ export function vehicleStatus(v, payments, today, maint = []) {
       daysLeft: byDate ? v.oil_interval_days - daysSince : null, // < 0 : date dépassée
     };
   }
-  return { days, rent, due, paid, balance, lateDays, lastPayment, score, oil, maintCredit: credit, maintOwed: owed };
+  return { days, weeks, weekStart, weekEnd, weekDaysLeft, rent, due, paid, balance, arrears, lateDays, lastPayment, score, oil, maintCredit: credit, maintOwed: owed };
 }
 
 // level : ok | attention (projection > 80% revenu) | lourd (projection > revenu ou déjà dépassé)

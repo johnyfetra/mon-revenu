@@ -231,9 +231,9 @@ async function renderHome() {
       <div class="limit" style="bottom:${(h.dailyBudget / max) * 100}%"><span>${fmt(h.dailyBudget)}/j</span></div></div>
     <div class="axis"><span>1</span><span>${Math.ceil(h.dim / 2)}</span><span>${h.dim}</span></div>
     <h2>Taxis <span>${d.fleet.count}</span></h2>
-    <div class="grid grid3">${kpi('Encaissé', money(d.taxiIncome))}${kpi('Impayés', money(d.fleet.owed), d.fleet.owed ? 'bad' : 'good')}${kpi('Attendu / sem.', money(d.fleet.weekly))}</div>
+    <div class="grid grid3">${kpi('Encaissé', money(d.taxiIncome))}${kpi('Retards', money(d.fleet.arrears), d.fleet.arrears ? 'bad' : 'good')}${kpi('Attendu / sem.', money(d.fleet.weekly))}</div>
     ${d.ranking.length ? `<h2>Sérieux des conducteurs</h2>${d.ranking.map((r) => `<div class="row"><div class="grow">${esc(r.driver || '—')}<small>${esc(r.name)}</small></div>
-      <span class="num ${r.balance < 0 ? 'bad' : 'good'}">${r.balance < 0 ? money(r.balance) : 'à jour'}</span>
+      <span class="num ${r.arrears ? 'bad' : 'good'}">${r.arrears ? 'retard ' + money(r.arrears) : 'à jour'}</span>
       <span class="bars"><i style="width:${r.score}%"></i></span><span class="score ${r.score >= 95 ? 'good' : r.score >= 80 ? 'warn' : 'bad'}">${r.score}%</span></div>`).join('')}` : ''}`;
   $('#out').onclick = async () => (await ask('Se déconnecter ?', 'Vous devrez saisir à nouveau votre numéro et votre code.', 'Se déconnecter', false)) && logout();
   wireToday(d);
@@ -266,7 +266,7 @@ async function renderHomeDesk() {
         ${d.advice.map((a) => `<div class="alert ${a.t}">${esc(a.m)}</div>`).join('') || empty('Rien à signaler.')}
         <h2>Ce mois</h2>
         <div class="grid">${kpi('Épargne', h.savingRate + ' %', h.savingRate < 0 ? 'bad' : '')}${kpi('Aujourd’hui', money(h.todaySpent), h.todayHeavy ? 'bad' : '')}
-          ${kpi('Taxis encaissé', money(d.taxiIncome))}${kpi('Impayés taxis', money(d.fleet.owed), d.fleet.owed ? 'bad' : 'good')}</div>
+          ${kpi('Taxis encaissé', money(d.taxiIncome))}${kpi('Retards taxis', money(d.fleet.arrears), d.fleet.arrears ? 'bad' : 'good')}</div>
       </aside>
     </div>
     <section class="panel"><h2>Flotte <span>${d.fleet.count} véhicules · ${money(d.fleet.weekly)} attendus / sem.</span></h2>${taxiTable(vs)}</section>`;
@@ -301,7 +301,9 @@ async function renderBudget() {
   });
 }
 
-const statusBadge = (s) => s.balance < 0
+// Période de la semaine en cours : « 21–27 déc. »
+const weekLabel = (s) => s.weeks ? `semaine du ${fdate(s.weekStart)} au ${fdate(s.weekEnd)}` : '';
+const statusBadge = (s) => s.arrears > 0 ? `<span class="badge bad">Retard ${money(s.arrears)}</span>` : s.balance < 0
   ? `<span class="badge bad">Doit ${money(-s.balance)}</span>`
   : `<span class="badge good">${s.balance > 0 ? 'Avance ' + money(s.balance) : 'Soldé'}</span>`;
 const oilBadge = (v) => v.status.oil?.due ? '<span class="badge warn">Vidange</span>' : '';
@@ -333,7 +335,7 @@ const taxiTable = (vs) => vs.length ? `<table class="tbl"><thead><tr><th>Véhicu
     <td><span class="tcell">${v.photo ? `<img class="ph mini" src="${esc(v.photo)}" alt="">` : icon(v.type)}<b>${esc(v.name)}</b>${plate(v)}</span></td><td>${esc(v.driver_name || '—')}</td>
     <td class="r num">${fmt(v.weekly_amount)}</td><td class="r num">${fmt(s.due)}</td><td class="r num good">${fmt(s.paid)}</td>
     <td class="r num ${s.balance < 0 ? 'bad' : 'good'}">${s.balance < 0 ? fmt(-s.balance) : s.balance > 0 ? '+' + fmt(s.balance) : 'soldé'}</td>
-    <td class="r num ${s.lateDays ? 'bad' : 'mute'}">${s.lateDays ? s.lateDays + ' j' : '—'}</td>
+    <td class="r num ${s.arrears ? 'bad' : 'mute'}">${s.arrears ? fmt(s.arrears) : '—'}</td>
     <td><span class="bars"><i style="width:${s.score}%"></i></span> <span class="num ${s.score >= 95 ? 'good' : s.score >= 80 ? 'warn' : 'bad'}">${s.score}%</span></td>
     <td>${!o ? '<span class="mute">—</span>' : o.due ? '<span class="badge warn">À faire</span>' : `<span class="num mute">${o.kmLeft != null ? fmt(o.kmLeft) + ' km' : 'OK'}</span>`}</td></tr>`; }).join('')}</tbody></table>` : empty('Aucun taxi. Ajoutez une moto ou un vélo.');
 
@@ -427,9 +429,9 @@ function maintForm(v, kind, onDone) {
 function vehicleDetail(v) {
   const s = v.status, o = s.oil;
   sheet(`<div class="bar"><div class="taxi" style="border:0;padding:0;flex:1;cursor:default"><div class="ic">${thumb(v.photo, icon(v.type))}</div><div><h1>${esc(v.name)}${plate(v)}</h1><small class="mute">${v.driver_photo ? `<img class="ph mini" src="${esc(v.driver_photo)}" alt="">` : ''}${esc(v.driver_name || 'Sans conducteur')}${v.model ? ' · ' + esc(v.model) : ''}</small></div></div><button class="ghost" id="edit">Modifier</button></div>
-    ${hero(s.balance < 0 ? 'Reste à payer' : 'Avance', Math.abs(s.balance), s.balance < 0 ? 'bad' : 'good')}
-      <span class="mute">${money(v.weekly_amount)}/sem. depuis ${fdate(v.start_date)}${s.lastPayment ? ` · dernier versement ${fdate(s.lastPayment)}` : ''}</span></div>
-    <div class="grid grid3">${kpi(`Dû · ${s.days} j`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.lateDays ? `${s.lateDays} j` : '—', s.lateDays ? 'bad' : '')}</div>${maintNote(s)}
+    ${hero(s.balance < 0 ? 'Reste à payer cette semaine' : s.balance > 0 ? 'Avance' : 'Semaine réglée', Math.abs(s.balance), s.balance < 0 ? (s.arrears ? 'bad' : 'warn') : 'good')}
+      <span class="mute">${weekLabel(s)} · ${money(v.weekly_amount)}/sem.${s.lastPayment ? ` · dernier versement ${fdate(s.lastPayment)}` : ''}</span></div>
+    <div class="grid grid3">${kpi(`Dû · ${s.weeks} sem.`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.arrears ? money(s.arrears) : '—', s.arrears ? 'bad' : '')}</div>${maintNote(s)}
     <form class="quick" id="pay" style="margin-top:12px"><input name="amount" type="number" inputmode="numeric" placeholder="Versement reçu" required><input name="date" type="date" value="${today()}"><button aria-label="Ajouter">${icon('plus')}</button></form>
     ${o ? `<h2>Vidange ${o.due ? '<span class="warn">à faire</span>' : '<span class="good">OK</span>'}</h2>
       <div class="row">${icon('drop')}<div class="grow">${o.nextKm != null ? `Prochaine vidange à <b class="num">${fmt(o.nextKm)} km</b>` : 'Intervalle de vidange non défini'}<small>${o.kmLeft != null ? (o.kmLeft > 0 ? `encore ${fmt(o.kmLeft)} km` : `dépassée de ${fmt(-o.kmLeft)} km`) + ' · ' : ''}compteur ${fmt(v.current_km)} km · tous les ${fmt(v.oil_interval_km)} km</small></div><button class="ghost" id="km">Km</button></div>${oilDate(v, o)}
@@ -510,8 +512,8 @@ async function renderDriver() {
     ${(state.notes || []).map((n) => `<div class="alert ${n.t}">${esc(n.m)}</div>`).join('')}
     ${vs.map((v) => { const s = v.status, o = s.oil; return `<section style="margin-bottom:28px">
       <div class="taxi" style="cursor:default"><div class="ic">${thumb(v.photo, icon(v.type))}</div><div class="grow" style="flex:1"><b>${esc(v.name)}</b>${plate(v)}<br><small class="mute">${money(v.weekly_amount)} / semaine</small></div>${statusBadge(s)}</div>
-      ${hero(s.balance < 0 ? 'Reste à payer' : 'Tout est payé', Math.abs(s.balance), s.balance < 0 ? 'bad' : 'good')}${s.balance > 0 ? '<span class="good">d’avance</span>' : ''}</div>
-      <div class="grid grid3">${kpi(`Dû · ${s.days} j`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.lateDays ? `${s.lateDays} j` : '—', s.lateDays ? 'bad' : '')}</div>${maintNote(s)}
+      ${hero(s.balance < 0 ? 'Reste à payer cette semaine' : 'Semaine réglée', Math.abs(s.balance), s.balance < 0 ? (s.arrears ? 'bad' : 'warn') : 'good')}${s.balance > 0 ? '<span class="good">d’avance</span>' : ''}<span class="mute">${weekLabel(s)}</span></div>
+      <div class="grid grid3">${kpi(`Dû · ${s.weeks} sem.`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.arrears ? money(s.arrears) : '—', s.arrears ? 'bad' : '')}</div>${maintNote(s)}
       ${o ? `<h2>Vidange ${o.due ? '<span class="warn">bientôt</span>' : '<span class="good">OK</span>'}</h2>
         <div class="row">${icon('drop')}<div class="grow">${o.nextKm != null ? `Prochaine vidange à <b class="num">${fmt(o.nextKm)} km</b>` : `${fmt(o.kmSince)} km depuis la dernière`}<small>compteur ${fmt(v.current_km)} km${o.kmLeft != null ? ` · ${o.kmLeft > 0 ? `encore ${fmt(o.kmLeft)} km` : `dépassée de ${fmt(-o.kmLeft)} km`}` : ''}</small></div></div>${oilDate(v, o)}
         <form class="quick" data-km="${v.id}"><input name="km" type="number" inputmode="numeric" placeholder="Km du compteur aujourd’hui" required><button>OK</button></form>
