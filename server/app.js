@@ -2,7 +2,7 @@ import express from 'express';
 import pg from 'pg';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { vehicleStatus, budgetHealth, ownerPart } from './calc.js';
+import { vehicleStatus, budgetHealth, ownerPart, commerceStats } from './calc.js';
 
 // Postgres (Neon). Les requêtes s'écrivent avec des ? : converties en $1, $2… ici.
 pg.types.setTypeParser(20, Number); // sum()/count() en bigint -> nombre JS
@@ -46,6 +46,11 @@ ALTER TABLE expenses ADD COLUMN IF NOT EXISTS fixed_id INTEGER REFERENCES fixed_
 -- Rentrée d'argent ponctuelle (once=1, datée) : comptée dans le revenu du mois, jamais recopiée au mois suivant
 ALTER TABLE incomes ADD COLUMN IF NOT EXISTS once INTEGER DEFAULT 0;
 ALTER TABLE incomes ADD COLUMN IF NOT EXISTS date TEXT;
+-- Commerce : articles achetés (importés de Mon Colis via ext_id, ou saisis à la main) et leurs ventes
+CREATE TABLE IF NOT EXISTS stock_items (id SERIAL PRIMARY KEY, ext_id TEXT UNIQUE, title TEXT NOT NULL, qty INTEGER NOT NULL, cost INTEGER NOT NULL,
+  sale_price INTEGER, status TEXT, bought_at TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sales (id SERIAL PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES stock_items(id) ON DELETE CASCADE, date TEXT NOT NULL, qty INTEGER NOT NULL, amount INTEGER NOT NULL, note TEXT DEFAULT '');
+CREATE INDEX IF NOT EXISTS sales_item ON sales(item_id);
 CREATE INDEX IF NOT EXISTS payments_vehicle ON payments(vehicle_id);
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
 `;
@@ -414,10 +419,51 @@ A.post('/fixed/:id/pay', async (req, res) => {
   res.json({ ok: true });
 });
 
+// --- Commerce ---
+const dayOf = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: TZ });
+A.get('/commerce', async (_, res) => {
+  const [items, sales] = await Promise.all([q('SELECT * FROM stock_items WHERE archived=0 ORDER BY bought_at DESC, id DESC'), q('SELECT * FROM sales ORDER BY date DESC, id DESC')]);
+  res.json({ ...commerceStats(items, sales), linked: !!process.env.MON_COLIS_KEY });
+});
+// Importe / met à jour les articles du compte admin de Mon Colis (coût de revient calculé là-bas). Les ventes restent ici.
+A.post('/commerce/sync', async (_, res) => {
+  const key = process.env.MON_COLIS_KEY, base = process.env.MON_COLIS_URL || 'https://app-mon-colis.vercel.app';
+  if (!key) return bad(res, 'Liaison Mon Colis non configurée (MON_COLIS_KEY)');
+  const r = await fetch(`${base}/api/export/articles`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000) }).catch(() => null);
+  if (!r?.ok) return bad(res, `Mon Colis ne répond pas (${r?.status ?? 'réseau'})`, 502);
+  const { articles = [] } = await r.json();
+  let added = 0, updated = 0;
+  for (const a of articles) {
+    if (!a?.id || !a.title || !(a.qty > 0)) continue;
+    const row = await one(`INSERT INTO stock_items (ext_id,title,qty,cost,sale_price,status,bought_at) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT (ext_id) DO UPDATE SET title=excluded.title, qty=excluded.qty, cost=excluded.cost, sale_price=excluded.sale_price, status=excluded.status
+      RETURNING (xmax = 0) AS inserted`, 'mc:' + a.id, String(a.title).slice(0, 200), int(a.qty), int(a.costAr) || 0, int(a.salePriceAr) || null,
+      a.freightPending ? `${a.status || 'En route'} · fret à confirmer` : a.status || null, dayOf(a.createdAt || Date.now()));
+    row.inserted ? added++ : updated++;
+  }
+  res.json({ added, updated });
+});
+A.post('/commerce/items', async (req, res) => {
+  const title = String(req.body.title || '').trim().slice(0, 200), qty = int(req.body.qty), cost = int(req.body.cost), date = req.body.date || today();
+  if (!title || !(qty > 0) || !(cost >= 0) || !isDate(date)) return bad(res, 'Nom, quantité, coût total et date requis');
+  res.json(await one('INSERT INTO stock_items (title,qty,cost,sale_price,bought_at) VALUES (?,?,?,?,?) RETURNING *', title, qty, cost, int(req.body.sale_price) || null, date));
+});
+// Retiré de la liste (et du budget) sans perdre l'historique ; un article importé ne revient pas à la synchro
+A.delete('/commerce/items/:id', async (req, res) => res.json({ ok: !!(await run('UPDATE stock_items SET archived=1 WHERE id=?', int(req.params.id))) }));
+A.post('/commerce/items/:id/sales', async (req, res) => {
+  const it = await one('SELECT qty, (SELECT coalesce(sum(qty),0) FROM sales WHERE item_id=stock_items.id) AS sold FROM stock_items WHERE id=?', int(req.params.id));
+  if (!it) return bad(res, 'Article introuvable', 404);
+  const qty = int(req.body.qty), amount = int(req.body.amount), date = req.body.date || today();
+  if (!(qty > 0) || !(amount >= 0) || !isDate(date)) return bad(res, 'Quantité, montant et date requis');
+  if (qty > it.qty - it.sold) return bad(res, `Il ne reste que ${it.qty - it.sold} en stock`);
+  res.json(await one('INSERT INTO sales (item_id,date,qty,amount,note) VALUES (?,?,?,?,?) RETURNING *', int(req.params.id), date, qty, amount, String(req.body.note || '').slice(0, 120)));
+});
+A.delete('/sales/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM sales WHERE id=?', int(req.params.id))) }));
+
 // KPI pour décider
 A.get('/dashboard', async (req, res) => {
   const month = isMonth(req.query.month) ? req.query.month : today().slice(0, 7);
-  const [sources, expenses, { s: taxiIncome }, todayItems, todayIncomes, rows, fixed, dailyBudget] = await Promise.all([
+  const [sources, expenses, { s: taxiIncome }, todayItems, todayIncomes, rows, fixed, dailyBudget, { s: salesIncome }, { s: invest }] = await Promise.all([
     q('SELECT source, amount FROM incomes WHERE month=?', month),
     q('SELECT date, amount, note, fixed_id FROM expenses WHERE substr(date,1,7)=?', month),
     one('SELECT coalesce(sum(amount),0) s FROM payments WHERE substr(date,1,7)=?', month),
@@ -426,8 +472,11 @@ A.get('/dashboard', async (req, res) => {
     q(vehiclesQuery),
     fixedOf(month),
     getSetting('daily_budget'),
+    one('SELECT coalesce(sum(s.amount),0) s FROM sales s JOIN stock_items i ON i.id=s.item_id WHERE i.archived=0 AND substr(s.date,1,7)=?', month),
+    one('SELECT coalesce(sum(cost),0) s FROM stock_items WHERE substr(bought_at,1,7)=? AND archived=0', month),
   ]);
-  const health = budgetHealth(sources.reduce((s, x) => s + x.amount, 0) + taxiIncome, expenses, month, today(), { fixed, dailyBudget: int(dailyBudget || 0) || 0 });
+  // ventes du commerce = revenu du mois ; achats de marchandise du mois = réservés comme une dépense
+  const health = budgetHealth(sources.reduce((s, x) => s + x.amount, 0) + taxiIncome + salesIncome, expenses, month, today(), { fixed, dailyBudget: int(dailyBudget || 0) || 0, invest });
 
   const byDay = {};
   for (const e of expenses) if (!e.fixed_id) byDay[e.date] = (byDay[e.date] || 0) + e.amount; // graphique : dépenses courantes
@@ -451,7 +500,7 @@ A.get('/dashboard', async (req, res) => {
   if (health.level === 'ok' && health.savingRate >= 20) advice.push({ t: 'good', m: `Bon rythme : ${health.savingRate}% du revenu épargné.` });
 
   res.json({
-    month, health, sources, taxiIncome, byDay, fleet, advice, fixed,
+    month, health, sources, taxiIncome, salesIncome, byDay, fleet, advice, fixed,
     // dépenses du jour une par une ; leur somme = health.todaySpent
     todayItems, todayIncomes,
     ranking: vehicles.map((v) => ({ id: v.id, name: v.name, driver: v.driver_name, score: v.status.score, balance: v.status.balance, arrears: v.status.arrears })).sort((a, b) => b.score - a.score),

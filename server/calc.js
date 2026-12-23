@@ -87,7 +87,7 @@ export function vehicleStatus(v, payments, today, maint = [], loans = [], promos
 // - dailyBudget : budget du jour choisi (sinon : (revenu − fixes) ÷ jours du mois).
 // « Reste » = revenu − dépensé − fixes pas encore payées. Moyenne, projection et budget du jour portent sur les
 // dépenses courantes (hors fixes), les fixes sont ajoutées une fois à la projection.
-export function budgetHealth(income, expenses, month, today, { fixed = [], dailyBudget: chosen = 0 } = {}) {
+export function budgetHealth(income, expenses, month, today, { fixed = [], dailyBudget: chosen = 0, invest = 0 } = {}) {
   const [y, m] = month.split('-').map(Number);
   const dim = new Date(y, m, 0).getDate();
   const current = today.startsWith(month);
@@ -97,16 +97,17 @@ export function budgetHealth(income, expenses, month, today, { fixed = [], daily
   const varSpent = sum(variable);
   const fixedTotal = sum(fixed), fixedPaid = sum(fixed.filter((f) => f.paid)), fixedUnpaid = fixedTotal - fixedPaid;
   const avgDaily = elapsed ? varSpent / elapsed : 0;
-  const projected = current ? Math.round(fixedTotal + avgDaily * dim) : spent + fixedUnpaid;
+  // invest : achats de marchandise du mois (commerce), comptés une fois comme les fixes
+  const projected = (current ? Math.round(fixedTotal + avgDaily * dim) : spent + fixedUnpaid) + invest;
   const dailyBudget = chosen > 0 ? chosen : Math.max(0, (income - fixedTotal) / dim);
   const todaySpent = sum(variable.filter((e) => e.date === today));
   const remainingDays = dim - elapsed;
-  const left = income - spent - fixedUnpaid;
+  const left = income - spent - fixedUnpaid - invest;
   let level = 'ok';
   if (left < 0 || projected > income) level = 'lourd';
   else if (projected > income * 0.8) level = 'attention';
   return {
-    income, spent, left, projected, level, dim, elapsed, fixedTotal, fixedPaid, fixedUnpaid,
+    income, spent, left, projected, level, dim, elapsed, fixedTotal, fixedPaid, fixedUnpaid, invest,
     avgDaily: Math.round(avgDaily),
     dailyBudget: Math.round(dailyBudget), dailyBudgetChosen: chosen > 0,
     // ce qu'on peut encore dépenser par jour jusqu'à la fin du mois (fixes à payer déjà réservées)
@@ -115,4 +116,19 @@ export function budgetHealth(income, expenses, month, today, { fixed = [], daily
     todayHeavy: dailyBudget > 0 && todaySpent > dailyBudget * 1.5,
     savingRate: income > 0 ? Math.round((left / income) * 100) : 0,
   };
+}
+
+// Commerce (achats en Chine revendus à Madagascar) : coût de revient au prorata des unités vendues.
+// bénéfice = ventes − coût unitaire × unités vendues ; stock = unités restantes × coût unitaire.
+export function commerceStats(items, sales) {
+  let invested = 0, revenue = 0, cogs = 0, stockValue = 0;
+  const out = items.map((it) => {
+    const ss = sales.filter((s) => s.item_id === it.id);
+    const sold = ss.reduce((t, s) => t + s.qty, 0), rev = ss.reduce((t, s) => t + s.amount, 0);
+    const unit = it.qty > 0 ? it.cost / it.qty : 0, left = Math.max(0, it.qty - sold);
+    const cost = Math.round(unit * Math.min(sold, it.qty));
+    invested += it.cost; revenue += rev; cogs += cost; stockValue += Math.round(unit * left);
+    return { ...it, sales: ss, sold, left, revenue: rev, cogs: cost, profit: rev - cost, unit: Math.round(unit) };
+  });
+  return { items: out, invested, revenue, cogs, profit: revenue - cogs, stockValue, recovered: invested ? Math.round((revenue / invested) * 100) : 0 };
 }

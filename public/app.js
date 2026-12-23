@@ -12,6 +12,8 @@ const prevMonth = (m) => { const [y, mo] = m.split('-').map(Number); const d = n
 // Icônes au trait, dessinées pour l'app (grille 24).
 // Icônes au trait arrondi (style iOS), 24×24
 const ICONS = {
+  bag: '<path d="M5 8h14l-1 11.5a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 016 19.5z"/><path d="M9 8V6.5a3 3 0 016 0V8"/>',
+  sync: '<path d="M20 11a8 8 0 00-14.5-4.5L4 8M4 13a8 8 0 0014.5 4.5L20 16"/><path d="M4 4v4h4M20 20v-4h-4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   edit: '<path d="M4 20h4L18.5 9.5a2.1 2.1 0 00-3-3L5 17v3z"/><path d="M14 8l2 2"/>',
   download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/>',
@@ -159,7 +161,7 @@ function renderPinChange() {
 }
 
 // ---------- Admin ----------
-const TABS = [['home', 'home', 'Bilan'], ['budget', 'budget', 'Budget'], ['taxis', 'moto', 'Taxis'], ['drivers', 'users', 'Équipe'], ['app', 'download', 'App']];
+const TABS = [['home', 'home', 'Bilan'], ['budget', 'budget', 'Budget'], ['taxis', 'moto', 'Taxis'], ['commerce', 'bag', 'Commerce'], ['drivers', 'users', 'Équipe'], ['app', 'download', 'App']];
 // Web large = tableau de bord pro ; APK (Capacitor) ou petit écran = interface mobile.
 const isDesk = () => !window.Capacitor && matchMedia('(min-width: 960px)').matches;
 function renderTabs() {
@@ -348,7 +350,10 @@ async function renderBudget() {
       <h3>Rentrées ponctuelles <span>${money(once.reduce((t, x) => t + x.amount, 0))}</span></h3>
       ${once.map(incRow).join('') || empty('Vente, prime, petit travail… comptés une seule fois.')}
       <h3>Taxis <span>${money(d.taxiIncome)}</span></h3>
-      <div class="row"><div class="grow">Versements reçus ce mois<small>ajoutés automatiquement depuis l’onglet Taxis</small></div><span class="num good">+${money(d.taxiIncome)}</span></div>`,
+      <div class="row"><div class="grow">Versements reçus ce mois<small>ajoutés automatiquement depuis l’onglet Taxis</small></div><span class="num good">+${money(d.taxiIncome)}</span></div>
+      ${d.salesIncome || d.health.invest ? `<h3>Commerce <span>${money(d.salesIncome - d.health.invest)}</span></h3>
+      <div class="row"><div class="grow">Ventes du mois<small>depuis l’onglet Commerce</small></div><span class="num good">+${money(d.salesIncome)}</span></div>
+      ${d.health.invest ? `<div class="row"><div class="grow">Achats de marchandise du mois<small>réservés dans le reste</small></div><span class="num bad">−${money(d.health.invest)}</span></div>` : ''}` : ''}`,
     fix: `<div class="sec-head"><div><h2>Dépenses fixes</h2><small class="mute">Loyer, électricité, internet… saisies une fois, cochées quand elles sont payées.</small></div>
         <div class="sec-act"><button class="acc" id="addFix">${icon('plus')} Dépense fixe</button></div></div>
       ${d.fixed.length ? `<div class="progress"><i style="width:${h.fixedTotal ? Math.round((h.fixedPaid / h.fixedTotal) * 100) : 0}%"></i></div>${fixedHead(h)}<div class="list">${fixedList(d.fixed)}</div>` : empty('Aucune dépense fixe. Ajoutez votre loyer, vos abonnements…')}`,
@@ -602,6 +607,52 @@ async function renderDrivers() {
   };
 }
 
+// ---------- Commerce : achats en Chine (Mon Colis) revendus ici ----------
+async function renderCommerce() {
+  const c = await api('/commerce');
+  $('#app').innerHTML = `${topBar('Commerce', `${c.linked ? `<button class="ghost" id="sync">${icon('sync')} Mon Colis</button>` : ''}<button class="acc" id="addItem">${icon('plus')} Article</button>`)}
+    <div class="sum">
+      <div class="sum-c"><span class="sum-i warn">${icon('bag')}</span><small>Investi</small><b>${money(c.invested)}</b><em>${c.recovered} % récupéré</em></div>
+      <div class="sum-c"><span class="sum-i good">${icon('download')}</span><small>Ventes</small><b>${money(c.revenue)}</b></div>
+      <div class="sum-c"><span class="sum-i acc">${icon('budget')}</span><small>Stock restant</small><b>${money(c.stockValue)}</b><em>au prix d’achat</em></div>
+      <div class="sum-c main"><span class="sum-i">${icon('home')}</span><small>Bénéfice</small><b class="${c.profit < 0 ? 'bad' : ''}">${money(c.profit)}</b><em>sur les unités vendues</em></div>
+    </div>
+    <section class="bsec">
+      <div class="sec-head"><div><h2>Articles <span>${c.items.length}</span></h2><small class="mute">${c.linked ? 'Importés de Mon Colis avec leur coût de revient (article + fret + frais). ' : ''}Touchez un article pour noter une vente.</small></div></div>
+      ${c.items.map((it) => `<div class="row tap" data-it="${it.id}"><div class="grow">${esc(it.title)}<small>${it.sold}/${it.qty} vendu${it.sold > 1 ? 's' : ''} · reste ${it.left} · ${money(it.unit)} / unité${it.status ? ' · ' + esc(it.status) : ''}</small></div>
+        <div style="text-align:right">${it.left === 0 ? '<span class="badge good">Tout vendu</span>' : `<span class="badge">${it.left} en stock</span>`}<br><small class="num ${it.profit < 0 ? 'bad' : it.profit > 0 ? 'good' : 'mute'}">${it.sold ? (it.profit >= 0 ? '+' : '') + money(it.profit) : '—'}</small></div></div>`).join('')
+        || empty(c.linked ? 'Aucun article. Touchez « Mon Colis » pour importer vos achats.' : 'Aucun article. Ajoutez vos achats avec « + Article ».')}
+    </section>
+    <p class="mute" style="font-size:12px">Dans le budget : un achat compte comme dépense du mois d’achat, une vente comme revenu du mois de la vente.</p>`;
+  $('#sync') && ($('#sync').onclick = safe(async () => { toast('Synchronisation…'); const r = await api('/commerce/sync', { method: 'POST' }); toast(`${r.added} nouveau(x), ${r.updated} mis à jour`); render(); }));
+  $('#addItem').onclick = () => sheet(`<form><h1>Nouvel article</h1>${field('Nom', 'title', 'required placeholder="Écouteurs, chaussures…"')}
+    <div class="grid" style="border:0"><div>${numField('Quantité', 'qty', 'required min="1" value="1"')}</div><div>${numField('Coût total (Ar)', 'cost', 'required min="0"')}</div></div>
+    ${numField('Prix de vente prévu / unité (facultatif)', 'sale_price', 'min="0"')}${field('Date d’achat', 'date', `type="date" required value="${today()}"`)}
+    <small class="mute">Coût total = achat + transport + frais, pour toutes les unités.</small><button class="full">Ajouter</button></form>`,
+    async (d) => { await api('/commerce/items', { body: d }); closeSheet(); render(); });
+  $('#app').onclick = (e) => { const r = e.target.closest('[data-it]'); if (r) itemSheet(c.items.find((x) => x.id == r.dataset.it)); };
+}
+function itemSheet(it) {
+  const price = it.sale_price || it.unit;
+  sheet(`<h1>${esc(it.title)}</h1><small class="mute">Acheté le ${fdate(it.bought_at)}${it.status ? ' · ' + esc(it.status) : ''}</small>
+    <div class="grid grid3" style="margin-top:12px">${kpi('Vendus', `${it.sold} / ${it.qty}`)}${kpi('Coût / unité', money(it.unit))}${kpi('Bénéfice', money(it.profit), it.profit < 0 ? 'bad' : 'good')}</div>
+    ${it.left ? `<form id="sale"><h2>Nouvelle vente</h2><div class="grid" style="border:0"><div>${numField('Quantité', 'qty', `required min="1" max="${it.left}" value="1"`)}</div><div>${numField('Montant total reçu', 'amount', `required min="0" value="${price}"`)}</div></div>
+      ${field('Date', 'date', `type="date" required value="${today()}"`)}<p class="alert" id="sx"></p><button class="full">Enregistrer la vente</button></form>` : '<p class="alert good">Tout est vendu.</p>'}
+    <h2>Ventes <span>${it.sales.length}</span></h2>
+    ${it.sales.map((x) => `<div class="row"><div class="grow">${x.qty} × · ${fdate(x.date)}<small>bénéfice ${money(x.amount - it.unit * x.qty)}</small></div><span class="num good">+${money(x.amount)}</span><button class="del" data-sd="${x.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucune vente.')}
+    <button class="ghost full danger" id="delIt">Retirer cet article</button>`);
+  const f = $('#sale');
+  if (f) {
+    // prix proposé = prix prévu × quantité ; aperçu du bénéfice en direct
+    const show = () => { const q = +f.qty.value || 0, a = +f.amount.value || 0, p = a - it.unit * q; $('#sx').className = 'alert ' + (p >= 0 ? 'good' : 'bad'); $('#sx').textContent = `Bénéfice de cette vente : ${money(p)} (coût ${money(it.unit * q)})`; };
+    f.qty.oninput = () => { f.amount.value = price * (+f.qty.value || 0); show(); };
+    f.amount.oninput = show; show();
+    f.onsubmit = safe(async (e) => { e.preventDefault(); await api(`/commerce/items/${it.id}/sales`, { body: formData(f) }); toast('Vente enregistrée'); closeSheet(); render(); });
+  }
+  $('#delIt').onclick = safe(async () => { if (await ask('Retirer cet article ?', 'Il disparaît de la liste et du budget. Ses ventes aussi.', 'Retirer')) { await api('/commerce/items/' + it.id, { method: 'DELETE' }); closeSheet(); render(); } });
+  $('.sheet-body').onclick = safe(async (e) => { const b = e.target.closest('[data-sd]'); if (b && (await ask('Supprimer cette vente ?', 'Le stock et le bénéfice seront recalculés.'))) { await api('/sales/' + b.dataset.sd, { method: 'DELETE' }); closeSheet(); render(); } });
+}
+
 // Téléchargement de l'APK Android (pour moi et pour les conducteurs)
 const APK = new URL('MonRevenu.apk', location.origin + '/').href;
 function renderApp() {
@@ -709,7 +760,7 @@ const render = safe(async () => {
   if (state.user.role === 'driver') { await notes; return renderDriver(); }
   renderTabs();
   notes.then(() => state.user && renderTabs());
-  await { home: isDesk() ? renderHomeDesk : renderHome, budget: renderBudget, taxis: renderTaxis, drivers: renderDrivers, app: renderApp }[state.tab]();
+  await { home: isDesk() ? renderHomeDesk : renderHome, budget: renderBudget, taxis: renderTaxis, commerce: renderCommerce, drivers: renderDrivers, app: renderApp }[state.tab]();
 });
 matchMedia('(min-width: 960px)').addEventListener('change', render);
 

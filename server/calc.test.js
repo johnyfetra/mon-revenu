@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { vehicleStatus, budgetHealth } from './calc.js';
+import { vehicleStatus, budgetHealth, commerceStats } from './calc.js';
 
 test('taxi: dû proratisé, reste et retard', () => {
   const v = { type: 'moto', start_date: '2026-12-01', weekly_amount: 70000, current_km: 1900, last_oil_km: 0, oil_interval_km: 2000 };
@@ -112,4 +112,17 @@ test('budget : dépenses fixes réservées et budget du jour choisi', () => {
   h = budgetHealth(600000, ex, '2026-12', '2026-12-10', { fixed, dailyBudget: 15000 });
   assert.equal(h.dailyBudget, 15000);
   assert.equal(h.todayHeavy, false);
+});
+
+test('commerce : bénéfice sur les unités vendues et stock restant', () => {
+  const c = commerceStats([{ id: 1, qty: 10, cost: 500000 }], [{ item_id: 1, qty: 4, amount: 300000 }, { item_id: 1, qty: 2, amount: 140000 }]);
+  const it = c.items[0];
+  assert.equal(it.sold, 6);
+  assert.equal(it.left, 4);
+  assert.equal(it.cogs, 300000); // 6 × 50 000
+  assert.equal(it.profit, 140000);
+  assert.equal(c.stockValue, 200000);
+  assert.equal(c.recovered, 88);
+  // achats du mois réservés dans le reste
+  assert.equal(budgetHealth(1000000, [], '2026-12', '2026-12-10', { invest: 500000 }).left, 500000);
 });
