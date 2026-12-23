@@ -422,15 +422,21 @@ A.post('/fixed/:id/pay', async (req, res) => {
 // --- Commerce ---
 const dayOf = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: TZ });
 A.get('/commerce', async (_, res) => {
+  // synchro automatique avec Mon Colis à l'ouverture, au plus toutes les 10 min (une erreur n'empêche pas l'affichage)
+  let syncError = null;
+  if (process.env.MON_COLIS_KEY && Date.now() - int((await getSetting('mc_synced_at')) || 0) > 600000) syncError = await syncMonColis().then(() => null, (e) => e.message);
   const [items, sales] = await Promise.all([q('SELECT * FROM stock_items WHERE archived=0 ORDER BY bought_at DESC, id DESC'), q('SELECT * FROM sales ORDER BY date DESC, id DESC')]);
-  res.json({ ...commerceStats(items, sales), linked: !!process.env.MON_COLIS_KEY });
+  res.json({ ...commerceStats(items, sales), linked: !!process.env.MON_COLIS_KEY, syncError });
 });
 // Importe / met à jour les articles du compte admin de Mon Colis (coût de revient calculé là-bas). Les ventes restent ici.
 A.post('/commerce/sync', async (_, res) => {
-  const key = process.env.MON_COLIS_KEY, base = process.env.MON_COLIS_URL || 'https://app-mon-colis.vercel.app';
-  if (!key) return bad(res, 'Liaison Mon Colis non configurée (MON_COLIS_KEY)');
-  const r = await fetch(`${base}/api/export/articles`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000) }).catch(() => null);
-  if (!r?.ok) return bad(res, `Mon Colis ne répond pas (${r?.status ?? 'réseau'})`, 502);
+  if (!process.env.MON_COLIS_KEY) return bad(res, 'Liaison Mon Colis non configurée (MON_COLIS_KEY)');
+  try { res.json(await syncMonColis()); } catch (e) { bad(res, e.message, 502); }
+});
+async function syncMonColis() {
+  const base = process.env.MON_COLIS_URL || 'https://app-mon-colis.vercel.app';
+  const r = await fetch(`${base}/api/export/articles`, { headers: { authorization: `Bearer ${process.env.MON_COLIS_KEY}` }, signal: AbortSignal.timeout(20000) }).catch(() => null);
+  if (!r?.ok) throw new Error(`Mon Colis ne répond pas (${r?.status ?? 'réseau'})`);
   const { articles = [] } = await r.json();
   let added = 0, updated = 0;
   for (const a of articles) {
@@ -441,8 +447,9 @@ A.post('/commerce/sync', async (_, res) => {
       a.freightPending ? `${a.status || 'En route'} · fret à confirmer` : a.status || null, dayOf(a.createdAt || Date.now()));
     row.inserted ? added++ : updated++;
   }
-  res.json({ added, updated });
-});
+  await run('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value', 'mc_synced_at', String(Date.now()));
+  return { added, updated };
+}
 A.post('/commerce/items', async (req, res) => {
   const title = String(req.body.title || '').trim().slice(0, 200), qty = int(req.body.qty), cost = int(req.body.cost), date = req.body.date || today();
   if (!title || !(qty > 0) || !(cost >= 0) || !isDate(date)) return bad(res, 'Nom, quantité, coût total et date requis');

@@ -617,6 +617,7 @@ async function renderCommerce() {
       <div class="sum-c"><span class="sum-i acc">${icon('budget')}</span><small>Stock restant</small><b>${money(c.stockValue)}</b><em>au prix d’achat</em></div>
       <div class="sum-c main"><span class="sum-i">${icon('home')}</span><small>Bénéfice</small><b class="${c.profit < 0 ? 'bad' : ''}">${money(c.profit)}</b><em>sur les unités vendues</em></div>
     </div>
+    ${c.syncError ? `<p class="alert bad">${esc(c.syncError)}</p>` : ''}
     <section class="bsec">
       <div class="sec-head"><div><h2>Articles <span>${c.items.length}</span></h2><small class="mute">${c.linked ? 'Importés de Mon Colis avec leur coût de revient (article + fret + frais). ' : ''}Touchez un article pour noter une vente.</small></div></div>
       ${c.items.map((it) => `<div class="row tap" data-it="${it.id}"><div class="grow">${esc(it.title)}<small>${it.sold}/${it.qty} vendu${it.sold > 1 ? 's' : ''} · reste ${it.left} · ${money(it.unit)} / unité${it.status ? ' · ' + esc(it.status) : ''}</small></div>
