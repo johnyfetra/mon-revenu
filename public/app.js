@@ -608,48 +608,74 @@ async function renderDrivers() {
 }
 
 // ---------- Commerce : achats en Chine (Mon Colis) revendus ici ----------
+// État de vente d'un article ; statut de transport sans la mention « fret à confirmer »
+const saleState = (it) => (it.left === 0 ? 'vendu' : it.sold ? 'partiel' : 'stock');
+const SALE = { stock: ['En stock', ''], partiel: ['En partie vendu', 'warn'], vendu: ['Tout vendu', 'good'] };
+const transport = (it) => (it.status || '').split(' · ')[0] || 'Sans statut';
+// couleur de la pastille de transport
+const trTone = (t) => (/retrait|récupéré/i.test(t) ? 'good' : /douane|retenu/i.test(t) ? 'warn' : /perdu|lost/i.test(t) ? 'bad' : /transit/i.test(t) ? 'blue' : '');
+const avgPrice = (it) => (it.sold ? Math.round(it.revenue / it.sold) : 0);
+const margin = (it) => (it.cogs ? Math.round((it.profit / it.cogs) * 100) : 0);
 async function renderCommerce() {
   const c = await api('/commerce');
+  const f = (state.cf ||= { q: '', sale: '', tr: '' });
+  const trs = [...new Set(c.items.map(transport))].sort();
+  const list = c.items.filter((it) => (!f.q || it.title.toLowerCase().includes(f.q.toLowerCase())) && (!f.sale || saleState(it) === f.sale) && (!f.tr || transport(it) === f.tr));
+  const count = (k) => c.items.filter((it) => saleState(it) === k).length;
   $('#app').innerHTML = `${topBar('Commerce', `${c.linked ? `<button class="ghost" id="sync">${icon('sync')} Mon Colis</button>` : ''}<button class="acc" id="addItem">${icon('plus')} Article</button>`)}
+    ${c.syncError ? `<p class="alert bad">${esc(c.syncError)}</p>` : ''}
     <div class="sum">
       <div class="sum-c"><span class="sum-i warn">${icon('bag')}</span><small>Investi</small><b>${money(c.invested)}</b><em>${c.recovered} % récupéré</em></div>
       <div class="sum-c"><span class="sum-i good">${icon('download')}</span><small>Ventes</small><b>${money(c.revenue)}</b></div>
       <div class="sum-c"><span class="sum-i acc">${icon('budget')}</span><small>Stock restant</small><b>${money(c.stockValue)}</b><em>au prix d’achat</em></div>
-      <div class="sum-c main"><span class="sum-i">${icon('home')}</span><small>Bénéfice</small><b class="${c.profit < 0 ? 'bad' : ''}">${money(c.profit)}</b><em>sur les unités vendues</em></div>
+      <div class="sum-c main"><span class="sum-i">${icon('home')}</span><small>Bénéfice net</small><b class="${c.profit < 0 ? 'bad' : ''}">${money(c.profit)}</b><em>ventes − coût des unités vendues</em></div>
     </div>
-    ${c.syncError ? `<p class="alert bad">${esc(c.syncError)}</p>` : ''}
+    <div class="seg big">${[['', `Tous ${c.items.length}`], ['stock', `En stock ${count('stock')}`], ['partiel', `En partie ${count('partiel')}`], ['vendu', `Vendus ${count('vendu')}`]].map(([k, l]) => `<button type="button" data-sf="${k}" class="${f.sale === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="filters"><input type="search" id="cq" placeholder="Rechercher un article" value="${esc(f.q)}" aria-label="Rechercher">
+      <select id="ctr" aria-label="Statut de transport"><option value="">Tous les statuts</option>${trs.map((t) => `<option ${t === f.tr ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
     <section class="bsec">
-      <div class="sec-head"><div><h2>Articles <span>${c.items.length}</span></h2><small class="mute">${c.linked ? 'Importés de Mon Colis avec leur coût de revient (article + fret + frais). ' : ''}Touchez un article pour noter une vente.</small></div></div>
-      ${c.items.map((it) => `<div class="row tap" data-it="${it.id}"><span class="pimg">${it.photo_url ? `<img src="${esc(it.photo_url)}" alt="" loading="lazy">` : icon('bag')}</span><div class="grow">${esc(it.title)}<small>${it.sold}/${it.qty} vendu${it.sold > 1 ? 's' : ''} · reste ${it.left} · ${money(it.unit)} / unité${it.status ? ' · ' + esc(it.status) : ''}</small></div>
-        <div style="text-align:right">${it.left === 0 ? '<span class="badge good">Tout vendu</span>' : `<span class="badge">${it.left} en stock</span>`}<br><small class="num ${it.profit < 0 ? 'bad' : it.profit > 0 ? 'good' : 'mute'}">${it.sold ? (it.profit >= 0 ? '+' : '') + money(it.profit) : '—'}</small></div></div>`).join('')
-        || empty(c.linked ? 'Aucun article. Touchez « Mon Colis » pour importer vos achats.' : 'Aucun article. Ajoutez vos achats avec « + Article ».')}
+      <div class="sec-head"><div><h2>Articles <span>${list.length}</span></h2><small class="mute">Touchez un article pour noter une vente à son prix.</small></div></div>
+      ${list.map((it) => { const st = saleState(it); return `<div class="row tap item" data-it="${it.id}"><span class="pimg">${it.photo_url ? `<img src="${esc(it.photo_url)}" alt="" loading="lazy">` : icon('bag')}</span>
+        <div class="grow"><b class="t">${esc(it.title)}</b>
+          <span class="tags"><span class="badge ${SALE[st][1]}">${SALE[st][0]}${st === 'partiel' ? ` ${it.sold}/${it.qty}` : st === 'stock' && it.qty > 1 ? ` · ${it.qty}` : ''}</span><span class="badge ${trTone(transport(it))}">${esc(transport(it))}</span></span>
+          <small>Coût ${money(it.unit)} / u${it.sold ? ` · vendu à ${money(avgPrice(it))} / u` : it.sale_price ? ` · prix conseillé ${money(it.sale_price)}` : ''}</small></div>
+        <div class="pr">${it.sold ? `<b class="${it.profit < 0 ? 'bad' : 'good'}">${it.profit >= 0 ? '+' : ''}${money(it.profit)}</b><small>net · ${margin(it)} %</small>` : '<small class="mute">pas vendu</small>'}</div></div>`; }).join('')
+        || empty(c.items.length ? 'Aucun article pour ce filtre.' : c.linked ? 'Aucun article. Touchez « Mon Colis » pour importer vos achats.' : 'Aucun article. Ajoutez vos achats avec « + Article ».')}
     </section>
-    <p class="mute" style="font-size:12px">Dans le budget : un achat compte comme dépense du mois d’achat, une vente comme revenu du mois de la vente.</p>`;
+    <p class="mute" style="font-size:12px">Bénéfice net = prix de vente − coût de revient (article + fret + frais) des unités vendues. Dans le budget : achat = dépense du mois d’achat, vente = revenu du mois de la vente.</p>`;
   $('#sync') && ($('#sync').onclick = safe(async () => { toast('Synchronisation…'); const r = await api('/commerce/sync', { method: 'POST' }); toast(`${r.added} nouveau(x), ${r.updated} mis à jour`); render(); }));
   $('#addItem').onclick = () => sheet(`<form><h1>Nouvel article</h1>${field('Nom', 'title', 'required placeholder="Écouteurs, chaussures…"')}
     <div class="grid" style="border:0"><div>${numField('Quantité', 'qty', 'required min="1" value="1"')}</div><div>${numField('Coût total (Ar)', 'cost', 'required min="0"')}</div></div>
     ${numField('Prix de vente prévu / unité (facultatif)', 'sale_price', 'min="0"')}${field('Date d’achat', 'date', `type="date" required value="${today()}"`)}
     <small class="mute">Coût total = achat + transport + frais, pour toutes les unités.</small><button class="full">Ajouter</button></form>`,
     async (d) => { await api('/commerce/items', { body: d }); closeSheet(); render(); });
-  $('#app').onclick = (e) => { const r = e.target.closest('[data-it]'); if (r) itemSheet(c.items.find((x) => x.id == r.dataset.it)); };
+  // filtres : la recherche ne redessine que la liste (le champ garde le focus)
+  $('#cq').oninput = (e) => { f.q = e.target.value; clearTimeout(f.t); f.t = setTimeout(() => { render().then(() => { const i = $('#cq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 250); };
+  $('#ctr').onchange = (e) => { f.tr = e.target.value; render(); };
+  $('#app').onclick = (e) => {
+    const sf = e.target.closest('[data-sf]'); if (sf) { f.sale = sf.dataset.sf; return render(); }
+    const r = e.target.closest('[data-it]'); if (r) itemSheet(c.items.find((x) => x.id == r.dataset.it));
+  };
 }
 function itemSheet(it) {
-  const price = it.sale_price || it.unit;
-  sheet(`${it.photo_url ? `<img class="pbig" src="${esc(it.photo_url)}" alt="">` : ''}<h1>${esc(it.title)}</h1><small class="mute">Acheté le ${fdate(it.bought_at)}${it.status ? ' · ' + esc(it.status) : ''}</small>
-    <div class="grid grid3" style="margin-top:12px">${kpi('Vendus', `${it.sold} / ${it.qty}`)}${kpi('Coût / unité', money(it.unit))}${kpi('Bénéfice', money(it.profit), it.profit < 0 ? 'bad' : 'good')}</div>
-    ${it.left ? `<form id="sale"><h2>Nouvelle vente</h2><div class="grid" style="border:0"><div>${numField('Quantité', 'qty', `required min="1" max="${it.left}" value="1"`)}</div><div>${numField('Montant total reçu', 'amount', `required min="0" value="${price}"`)}</div></div>
+  const unit = it.qty ? it.cost / it.qty : 0; // coût unitaire exact (it.unit est arrondi pour l'affichage)
+  const price = it.sale_price || avgPrice(it) || it.unit;
+  sheet(`${it.photo_url ? `<img class="pbig" src="${esc(it.photo_url)}" alt="">` : ''}<h1>${esc(it.title)}</h1>
+    <small class="mute">Acheté le ${fdate(it.bought_at)} · ${esc(transport(it))}${(it.status || '').includes('fret à confirmer') ? ' · fret à confirmer' : ''}</small>
+    <div class="grid grid3" style="margin-top:12px">${kpi('Vendus', `${it.sold} / ${it.qty}`)}${kpi('Coût / unité', money(it.unit))}${kpi('Vendu à / unité', it.sold ? money(avgPrice(it)) : '—')}</div>
+    <div class="grid" style="margin-top:8px">${kpi('Encaissé', money(it.revenue))}${kpi(`Bénéfice net${it.sold ? ` · ${margin(it)} %` : ''}`, money(it.profit), it.profit < 0 ? 'bad' : 'good')}</div>
+    ${it.left ? `<form id="sale"><h2>Nouvelle vente</h2><div class="grid" style="border:0"><div>${numField('Quantité', 'qty', `required min="1" max="${it.left}" value="1"`)}</div><div>${numField('Prix de vente / unité', 'price', `required min="0" value="${price}"`)}</div></div>
       ${field('Date', 'date', `type="date" required value="${today()}"`)}<p class="alert" id="sx"></p><button class="full">Enregistrer la vente</button></form>` : '<p class="alert good">Tout est vendu.</p>'}
     <h2>Ventes <span>${it.sales.length}</span></h2>
-    ${it.sales.map((x) => `<div class="row"><div class="grow">${x.qty} × · ${fdate(x.date)}<small>bénéfice ${money(x.amount - it.unit * x.qty)}</small></div><span class="num good">+${money(x.amount)}</span><button class="del" data-sd="${x.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucune vente.')}
+    ${it.sales.map((x) => { const p = Math.round(x.amount - unit * x.qty); return `<div class="row"><div class="grow">${x.qty} × ${money(Math.round(x.amount / x.qty))}<small>${fdate(x.date)} · bénéfice net <b class="${p < 0 ? 'bad' : 'good'}">${money(p)}</b></small></div><span class="num good">+${money(x.amount)}</span><button class="del" data-sd="${x.id}" aria-label="Supprimer">${icon('x')}</button></div>`; }).join('') || empty('Aucune vente.')}
     ${it.ext_id ? `<a class="ghost-link" href="https://app-mon-colis.vercel.app/app" target="_blank" rel="noopener">Voir le suivi dans Mon Colis ${icon('next')}</a>` : ''}
     <button class="ghost full danger" id="delIt">Retirer cet article</button>`);
   const f = $('#sale');
   if (f) {
-    // prix proposé = prix prévu × quantité ; aperçu du bénéfice en direct
-    const show = () => { const q = +f.qty.value || 0, a = +f.amount.value || 0, p = a - it.unit * q; $('#sx').className = 'alert ' + (p >= 0 ? 'good' : 'bad'); $('#sx').textContent = `Bénéfice de cette vente : ${money(p)} (coût ${money(it.unit * q)})`; };
-    f.qty.oninput = () => { f.amount.value = price * (+f.qty.value || 0); show(); };
-    f.amount.oninput = show; show();
-    f.onsubmit = safe(async (e) => { e.preventDefault(); await api(`/commerce/items/${it.id}/sales`, { body: formData(f) }); toast('Vente enregistrée'); closeSheet(); render(); });
+    // aperçu en direct : total encaissé et bénéfice net de cette vente
+    const show = () => { const q = +f.qty.value || 0, total = (+f.price.value || 0) * q, p = Math.round(total - unit * q); $('#sx').className = 'alert ' + (p >= 0 ? 'good' : 'bad'); $('#sx').textContent = `Total ${money(total)} · coût ${money(Math.round(unit * q))} · bénéfice net ${money(p)}`; };
+    f.oninput = show; show();
+    f.onsubmit = safe(async (e) => { e.preventDefault(); const d = formData(f); await api(`/commerce/items/${it.id}/sales`, { body: { qty: d.qty, amount: Math.round((+d.price || 0) * (+d.qty || 0)), date: d.date } }); toast('Vente enregistrée'); closeSheet(); render(); });
   }
   $('#delIt').onclick = safe(async () => { if (await ask('Retirer cet article ?', 'Il disparaît de la liste et du budget. Ses ventes aussi.', 'Retirer')) { await api('/commerce/items/' + it.id, { method: 'DELETE' }); closeSheet(); render(); } });
   $('.sheet-body').onclick = safe(async (e) => { const b = e.target.closest('[data-sd]'); if (b && (await ask('Supprimer cette vente ?', 'Le stock et le bénéfice seront recalculés.'))) { await api('/sales/' + b.dataset.sd, { method: 'DELETE' }); closeSheet(); render(); } });
