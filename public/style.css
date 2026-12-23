@@ -539,3 +539,8 @@ body:not(.desk) .btn-dl { border-radius: 12px; min-height: 50px; font-size: 17px
 body:not(.desk) .steps { background: var(--sheet); border-radius: var(--r); padding: 14px 16px 14px 34px; }
 body:not(.desk) .verdict { font-size: 14px; font-weight: 600; }
 body:not(.desk) h2 span.good { color: var(--good); } body:not(.desk) h2 span.warn { color: var(--warn); } body:not(.desk) h2 span.bad { color: var(--bad); }
+
+/* Dépense du jour (mobile) : montant puis description, l'un sous l'autre */
+.expq { display: grid; gap: 8px; }
+.expq input[name=amount] { font-size: 22px; font-weight: 600; }
+.expq button.full { margin-top: 2px; }

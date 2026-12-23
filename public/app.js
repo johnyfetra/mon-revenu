@@ -212,10 +212,11 @@ async function renderHome() {
   $('#app').innerHTML = `<div class="bar"><span class="eyebrow" style="flex:1">${fmonth(state.month)}</span>${monthPicker()}${themeBtn()}<button class="icon" id="out" aria-label="Déconnexion">${icon('out')}</button></div>
     ${hero('Reste ce mois', h.left, h.left < 0 ? 'bad' : '')}
       <span class="verdict ${lc}">${lt}</span>${h.canSpendPerDay != null ? `<span class="mute"> · ${money(h.canSpendPerDay)} / jour possibles</span>` : ''}</div>
-    <form class="quick" id="quick">
-      <input name="amount" type="number" inputmode="numeric" placeholder="Dépense du jour" required>
-      <input name="note" placeholder="pour…">
-      <button aria-label="Ajouter">${icon('plus')}</button>
+    <h2>Dépense du jour</h2>
+    <form class="expq" id="quick">
+      <input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" aria-label="Montant" required>
+      <input name="note" placeholder="Description (café, taxi-be, repas…)" aria-label="Description" enterkeyhint="done">
+      <button class="full">${icon('plus')} Ajouter la dépense</button>
     </form>
     ${todayBlock(d)}
     ${ticks(h.spent, h.income, h.elapsed, h.dim, lc)}
@@ -248,7 +249,7 @@ async function renderHomeDesk() {
   const days = Array.from({ length: h.dim }, (_, i) => `${state.month}-${String(i + 1).padStart(2, '0')}`);
   const max = Math.max(1, h.dailyBudget * 1.15, ...days.map((x) => d.byDay[x] || 0));
   $('#app').innerHTML = `<header class="dhead"><div><span class="eyebrow">${fmonth(state.month)} · jour ${h.elapsed}/${h.dim}</span><h1>Bilan</h1></div>
-      <form class="quick" id="quick"><input name="amount" type="number" inputmode="numeric" placeholder="Dépense du jour" required><input name="note" placeholder="pour…"><button aria-label="Ajouter">${icon('plus')}</button></form>
+      <form class="quick" id="quick"><input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" required><input name="note" placeholder="Description"><button aria-label="Ajouter">${icon('plus')}</button></form>
       ${monthPicker()}</header>
     <div class="strip">
       <div class="kpi big"><small>Reste ce mois</small><b class="${h.left < 0 ? 'bad' : ''}">${money(h.left)}</b><span class="verdict ${lc}">${lt}</span></div>
