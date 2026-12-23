@@ -380,8 +380,9 @@ const SHARE = [[50, 'Moitié-moitié (50/50)'], [100, 'Moi 100 %'], [0, 'Conduct
 const shareLabel = (n) => (SHARE.find(([k]) => k === n) || [, `Moi ${n} %`])[1];
 const ownerPart = (m) => Math.round((m.cost * m.owner_share) / 100);
 // Ce que l'entretien change entre moi et le conducteur, en clair
-function maintEffect(m) {
+function maintEffect(m, v) {
   if (!m.cost) return '';
+  if (v && m.date < v.start_date) return '<small class="mute">Avant le début du suivi · déjà réglé</small>';
   const mine = ownerPart(m), his = m.cost - mine;
   if (m.paid_by === 'each') return `<small class="mute">Chacun a payé sa part (moi ${money(mine)}, lui ${money(his)}) · rien à régler</small>`;
   if (m.paid_by === 'driver') {
@@ -391,7 +392,7 @@ function maintEffect(m) {
   return his ? `<small class="warn">J’ai avancé sa part : il me doit ${money(his)} en plus</small>` : '';
 }
 const PAID = { owner: 'garage payé par moi', driver: 'garage payé par le conducteur', each: 'chacun sa part' };
-const maintRow = (m, admin) => `<div class="row sub"><div class="grow">${KIND[m.kind]}${m.label ? ' · ' + esc(m.label) : ''}<small>${fdate(m.date)} · ${fmt(m.km)} km${m.cost ? ` · ${PAID[m.paid_by]} · ${shareLabel(m.owner_share)}` : ''}${m.by_driver ? ' · déclaré par le conducteur' : ''}</small>${maintEffect(m)}</div>
+const maintRow = (m, admin, v) => `<div class="row sub"><div class="grow">${KIND[m.kind]}${m.label ? ' · ' + esc(m.label) : ''}<small>${fdate(m.date)} · ${fmt(m.km)} km${m.cost ? ` · ${PAID[m.paid_by]} · ${shareLabel(m.owner_share)}` : ''}${m.by_driver ? ' · déclaré par le conducteur' : ''}</small>${maintEffect(m, v)}</div>
   <span class="num">${m.cost ? money(m.cost) : '—'}</span>${admin && m.by_driver && m.cost && m.confirmed == null ? `<button class="ghost" data-mc="${m.id}" data-ok="1">Valider</button><button class="ghost danger" data-mc="${m.id}" data-ok="0">Refuser</button>` : ''}${admin ? `<button class="del" data-md="${m.id}" aria-label="Supprimer">${icon('x')}</button>` : ''}</div>`;
 // Détail du dû : loyer + part conducteur des entretiens ; payé : versements + part propriétaire avancée par le conducteur
 const maintNote = (s) => s.maintOwed || s.maintCredit ? `<small class="mute">Versements ${money(s.rent)}${s.maintOwed ? ` + entretien ${money(s.maintOwed)}` : ''} à payer${s.maintCredit ? ` · entretien avancé par le conducteur : −${money(s.maintCredit)}` : ''}</small>` : '';
@@ -436,7 +437,7 @@ function vehicleDetail(v) {
     <h2>Entretien <span>${v.maint.length}</span></h2>
     ${v.maint.length ? `<small class="mute">Total ${money(v.maint.reduce((t, m) => t + m.cost, 0))} · ma part ${money(v.maint.reduce((t, m) => t + ownerPart(m), 0))}</small>` : ''}
     <div class="bar">${v.type === 'moto' ? `<button class="ghost" data-mf="vidange">${icon('drop')} Vidange faite</button>` : ''}<button class="ghost" data-mf="piece">${icon('plus')} Pièce / réparation</button></div>
-    ${v.maint.map((m) => maintRow(m, true)).join('') || empty('Aucun entretien noté.')}
+    ${v.maint.map((m) => maintRow(m, true, v)).join('') || empty('Aucun entretien noté.')}
     <h2>Versements <span>${v.payments.length}</span></h2>${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div>${payStat(p)}<span class="num">${money(p.amount)}</span>${p.confirmed === 1 ? '' : `<button class="del" data-pe="${p.id}" aria-label="Modifier">${icon('edit')}</button>`}<button class="del" data-p="${p.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucun versement.')}
     <button class="ghost danger" id="delV" style="margin-top:12px">Supprimer ce taxi</button>`);
   const reload = async () => { const all = await api('/vehicles'); render(); vehicleDetail(all.find((x) => x.id === v.id)); };
@@ -517,7 +518,7 @@ async function renderDriver() {
 ` : ''}
       <h2>Entretien <span>${v.maint.length}</span></h2>
       <div class="bar">${v.type === 'moto' ? `<button class="ghost" data-dm="${v.id}" data-k="vidange">${icon('drop')} Vidange faite</button>` : ''}<button class="ghost" data-dm="${v.id}" data-k="piece">${icon('plus')} Pièce / réparation</button></div>
-      ${v.maint.map((m) => maintRow(m, false)).join('')}
+      ${v.maint.map((m) => maintRow(m, false, v)).join('')}
       <h2>Mes versements <span>${v.payments.length}</span></h2><small class="mute">Vérifiez chaque versement noté par le propriétaire.</small>
       ${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div><span class="num">${money(p.amount)}</span>${p.confirmed == null ? `<button class="ghost" data-cf="${p.id}" data-ok="1">Confirmer</button><button class="ghost danger" data-cf="${p.id}" data-ok="0">Contester</button>` : payStat(p)}</div>`).join('') || empty('Aucun versement.')}
     </section>`; }).join('') || empty('Aucun véhicule assigné.')}`;

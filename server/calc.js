@@ -12,10 +12,12 @@ export const ownerPart = (m) => Math.round((m.cost * m.owner_share) / 100);
 // - payé par le propriétaire : la part du conducteur s'ajoute à ce qu'il doit.
 // - chacun a payé sa part (each) : aucun effet sur le compte du conducteur.
 // Un coût déclaré par le conducteur ne compte qu'une fois validé par l'admin.
-export function maintBalance(maint) {
+// Un entretien daté avant le début du suivi (start) est déjà réglé : historique seulement.
+export const settledBefore = (m, start) => !!(start && m.date && m.date < start);
+export function maintBalance(maint, start) {
   let credit = 0, owed = 0;
   for (const m of maint) {
-    if (!m.cost) continue;
+    if (!m.cost || settledBefore(m, start)) continue;
     if (m.paid_by === 'driver') { if (!m.by_driver || m.confirmed === 1) credit += ownerPart(m); }
     else if (m.paid_by === 'owner') owed += m.cost - ownerPart(m);
     // 'each' : chacun a payé sa part directement, rien à régler entre nous
@@ -27,7 +29,7 @@ export function maintBalance(maint) {
 export function vehicleStatus(v, payments, today, maint = []) {
   const days = Math.max(0, daysBetween(v.start_date, today) + 1);
   const rent = Math.round((v.weekly_amount * days) / 7);
-  const { credit, owed } = maintBalance(maint);
+  const { credit, owed } = maintBalance(maint, v.start_date);
   const due = rent + owed;
   const paid = sum(payments) + credit;
   const balance = paid - due; // >= 0 : à jour / avance

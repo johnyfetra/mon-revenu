@@ -64,3 +64,10 @@ test('entretien : chacun a payé sa part, rien à régler', () => {
   assert.equal(s.due, 70000);
   assert.equal(s.paid, 0);
 });
+
+test('entretien daté avant le début du suivi : déjà réglé, sans effet', () => {
+  const v = { type: 'moto', start_date: '2026-12-21', weekly_amount: 70000 };
+  const s = vehicleStatus(v, [], '2026-12-22', [{ date: '2026-12-17', cost: 40000, owner_share: 50, paid_by: 'owner' }]);
+  assert.equal(s.due, 20000);
+  assert.equal(s.maintOwed, 0);
+});
