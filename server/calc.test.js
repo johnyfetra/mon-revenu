@@ -97,3 +97,19 @@ test('promo fêtes -50 % et emprunt au conducteur', () => {
   assert.equal(s.balance, -10000);
   assert.equal(s.loanCredit, 70000);
 });
+
+test('budget : dépenses fixes réservées et budget du jour choisi', () => {
+  // revenu 600 000 ; loyer 200 000 payé (dans les dépenses), électricité 50 000 pas encore payée
+  const ex = [{ date: '2026-12-01', amount: 200000, fixed_id: 1 }, { date: '2026-12-10', amount: 20000 }];
+  const fixed = [{ amount: 200000, paid: true }, { amount: 50000, paid: false }];
+  let h = budgetHealth(600000, ex, '2026-12', '2026-12-10', { fixed });
+  assert.equal(h.left, 330000); // 600 000 − 220 000 − 50 000
+  assert.equal(h.fixedUnpaid, 50000);
+  assert.equal(h.avgDaily, 2000); // hors loyer
+  assert.equal(h.projected, 312000); // 250 000 fixes + 2 000 × 31
+  assert.equal(h.dailyBudget, 11290); // (600 000 − 250 000) / 31
+  assert.equal(h.todaySpent, 20000);
+  h = budgetHealth(600000, ex, '2026-12', '2026-12-10', { fixed, dailyBudget: 15000 });
+  assert.equal(h.dailyBudget, 15000);
+  assert.equal(h.todayHeavy, false);
+});

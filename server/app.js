@@ -39,6 +39,10 @@ UPDATE users u SET phone = '0' || substr(u.phone, 5) WHERE u.phone ~ '^[+]261[0-
 -- Emprunts / prêts avec un conducteur, et promotions (remise en % sur le versement, vehicle_id NULL = tous)
 CREATE TABLE IF NOT EXISTS loans (id SERIAL PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE, date TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('emprunt','remboursement','pret')), amount INTEGER NOT NULL, note TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS promos (id SERIAL PRIMARY KEY, vehicle_id INTEGER REFERENCES vehicles(id) ON DELETE CASCADE, date_from TEXT NOT NULL, date_to TEXT NOT NULL, pct INTEGER NOT NULL CHECK (pct BETWEEN 1 AND 100), note TEXT DEFAULT '');
+-- Réglages (budget du jour…) et dépenses fixes du mois (loyer, électricité…) cochées « payé » chaque mois
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fixed_expenses (id SERIAL PRIMARY KEY, label TEXT NOT NULL, amount INTEGER NOT NULL, day INTEGER, active INTEGER NOT NULL DEFAULT 1);
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS fixed_id INTEGER REFERENCES fixed_expenses(id);
 CREATE INDEX IF NOT EXISTS payments_vehicle ON payments(vehicle_id);
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
 `;
@@ -357,20 +361,70 @@ const maintAlert = (v) => {
 };
 const notesOf = (vehicles, forDriver) => vehicles.flatMap((v) => [oilAlert(v), payAlert(v, forDriver), forDriver ? null : contestAlert(v), forDriver ? null : maintAlert(v)]).filter(Boolean);
 
+// --- Réglages ---
+const getSetting = async (k) => (await one('SELECT value FROM settings WHERE key=?', k))?.value ?? null;
+A.get('/settings', async (_, res) => res.json({ daily_budget: int((await getSetting('daily_budget')) || 0) || 0 }));
+A.put('/settings', async (req, res) => {
+  const v = req.body.daily_budget === '' || req.body.daily_budget == null ? 0 : int(req.body.daily_budget);
+  if (!(v >= 0)) return bad(res, 'Montant invalide');
+  await run('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value', 'daily_budget', String(v)); // 0 = automatique
+  res.json({ ok: true });
+});
+
+// --- Dépenses fixes : une liste, cochée payée chaque mois (le paiement crée la dépense du mois) ---
+const fixedOf = async (month) => (await q(`SELECT f.*, e.id AS expense_id, e.date AS paid_date, e.amount AS paid_amount
+  FROM fixed_expenses f LEFT JOIN expenses e ON e.fixed_id=f.id AND substr(e.date,1,7)=?
+  WHERE f.active=1 OR e.id IS NOT NULL ORDER BY coalesce(f.day, 99), f.label`, month)).map((f) => ({ ...f, paid: !!f.expense_id, amount: f.paid_amount ?? f.amount }));
+const cleanFixed = (b) => {
+  const f = { label: String(b.label || '').trim().slice(0, 60), amount: int(b.amount), day: b.day === '' || b.day == null ? null : int(b.day) };
+  return f.label && f.amount > 0 && (f.day === null || (f.day >= 1 && f.day <= 31)) ? f : null;
+};
+A.get('/fixed', async (req, res) => res.json(await fixedOf(isMonth(req.query.month) ? req.query.month : today().slice(0, 7))));
+A.post('/fixed', async (req, res) => {
+  const f = cleanFixed(req.body);
+  if (!f) return bad(res, 'Nom, montant et jour (1 à 31) valides requis');
+  res.json(await one('INSERT INTO fixed_expenses (label,amount,day) VALUES (?,?,?) RETURNING *', f.label, f.amount, f.day));
+});
+A.put('/fixed/:id', async (req, res) => {
+  const f = cleanFixed(req.body);
+  if (!f) return bad(res, 'Nom, montant et jour (1 à 31) valides requis');
+  res.json({ ok: !!(await run('UPDATE fixed_expenses SET label=?, amount=?, day=? WHERE id=?', f.label, f.amount, f.day, int(req.params.id))) });
+});
+// Retirée de la liste pour les mois suivants ; les paiements passés restent dans les dépenses
+A.delete('/fixed/:id', async (req, res) => res.json({ ok: !!(await run('UPDATE fixed_expenses SET active=0 WHERE id=?', int(req.params.id))) }));
+// Cocher / décocher « payé » pour un mois : crée ou supprime la dépense correspondante
+A.post('/fixed/:id/pay', async (req, res) => {
+  const month = isMonth(req.body.month) ? req.body.month : today().slice(0, 7), id = int(req.params.id);
+  const f = await one('SELECT * FROM fixed_expenses WHERE id=?', id);
+  if (!f) return bad(res, 'Dépense fixe introuvable', 404);
+  await run('DELETE FROM expenses WHERE fixed_id=? AND substr(date,1,7)=?', id, month);
+  if (req.body.paid) {
+    const amount = req.body.amount ? int(req.body.amount) : f.amount;
+    if (!(amount > 0)) return bad(res, 'Montant invalide');
+    // date : aujourd'hui pour le mois en cours, sinon le jour prévu (ou le 1er) du mois choisi
+    const dim = new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate();
+    const date = month === today().slice(0, 7) ? today() : `${month}-${String(Math.min(f.day || 1, dim)).padStart(2, '0')}`;
+    await run('INSERT INTO expenses (date,amount,note,fixed_id) VALUES (?,?,?,?)', date, amount, f.label, id);
+  }
+  res.json({ ok: true });
+});
+
 // KPI pour décider
 A.get('/dashboard', async (req, res) => {
   const month = isMonth(req.query.month) ? req.query.month : today().slice(0, 7);
-  const [sources, expenses, { s: taxiIncome }, todayItems, rows] = await Promise.all([
+  const [sources, expenses, { s: taxiIncome }, todayItems, rows, fixed, dailyBudget] = await Promise.all([
     q('SELECT source, amount FROM incomes WHERE month=?', month),
-    q('SELECT date, amount, note FROM expenses WHERE substr(date,1,7)=?', month),
+    q('SELECT date, amount, note, fixed_id FROM expenses WHERE substr(date,1,7)=?', month),
     one('SELECT coalesce(sum(amount),0) s FROM payments WHERE substr(date,1,7)=?', month),
-    q('SELECT id, amount, note FROM expenses WHERE date=? ORDER BY id DESC', today()),
+    q('SELECT id, amount, note FROM expenses WHERE date=? AND fixed_id IS NULL ORDER BY id DESC', today()),
     q(vehiclesQuery),
+    fixedOf(month),
+    getSetting('daily_budget'),
   ]);
-  const health = budgetHealth(sources.reduce((s, x) => s + x.amount, 0) + taxiIncome, expenses, month, today());
+  const health = budgetHealth(sources.reduce((s, x) => s + x.amount, 0) + taxiIncome, expenses, month, today(), { fixed, dailyBudget: int(dailyBudget || 0) || 0 });
 
   const byDay = {};
-  for (const e of expenses) byDay[e.date] = (byDay[e.date] || 0) + e.amount;
+  for (const e of expenses) if (!e.fixed_id) byDay[e.date] = (byDay[e.date] || 0) + e.amount; // graphique : dépenses courantes
   const full = await withStatus(rows), vehicles = full.map(({ payments, maint, loans, promos, photo, driver_photo, ...v }) => v);
   const fleet = {
     count: vehicles.length,
@@ -384,12 +438,14 @@ A.get('/dashboard', async (req, res) => {
   const advice = [];
   if (health.level === 'lourd') advice.push({ t: 'bad', m: `Dépenses lourdes : projection ${fm(health.projected)} > revenu ${fm(health.income)}. Limitez-vous à ${fm(health.canSpendPerDay ?? 0)}/jour.` });
   else if (health.level === 'attention') advice.push({ t: 'warn', m: `Attention : ${Math.round((health.projected / (health.income || 1)) * 100)}% du revenu sera dépensé à ce rythme.` });
+  const day = today().slice(0, 7) === month ? +today().slice(8, 10) : 99;
+  for (const f of fixed) if (!f.paid && f.day && f.day <= day) advice.push({ t: 'warn', m: `Dépense fixe « ${f.label} » (${fm(f.amount)}, le ${f.day}) pas encore cochée payée.` });
   if (health.todayHeavy) advice.push({ t: 'warn', m: `Aujourd’hui : ${fm(health.todaySpent)} dépensé, budget/jour ${fm(health.dailyBudget)}.` });
   advice.push(...notesOf(full, false));
   if (health.level === 'ok' && health.savingRate >= 20) advice.push({ t: 'good', m: `Bon rythme : ${health.savingRate}% du revenu épargné.` });
 
   res.json({
-    month, health, sources, taxiIncome, byDay, fleet, advice,
+    month, health, sources, taxiIncome, byDay, fleet, advice, fixed,
     // dépenses du jour une par une ; leur somme = health.todaySpent
     todayItems,
     ranking: vehicles.map((v) => ({ id: v.id, name: v.name, driver: v.driver_name, score: v.status.score, balance: v.status.balance, arrears: v.status.arrears })).sort((a, b) => b.score - a.score),

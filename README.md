@@ -25,6 +25,8 @@ Données : Postgres (variable `DATABASE_URL`). Les tables se créent au premier 
 - **Emprunt** au conducteur = versé d'avance ; **remboursement** en espèces = réduit cette avance ; **prêt** au conducteur = ajouté à ce qu'il doit.
 - **Retard (jours)** = reste ÷ versement journalier.
 - **Vidange** : alerte à 90 % de l'intervalle km, ou 3 jours avant l'intervalle en jours.
+- **Dépenses fixes** : liste (loyer, électricité…) cochée « payé » chaque mois ; cocher crée la dépense. Les fixes non payées sont déjà retirées du « Reste ».
+- **Budget du jour** : choisi dans Budget, sinon (revenu − fixes) ÷ jours du mois ; ne compte que les dépenses courantes.
 - **Budget** : revenu du mois = sources + versements taxis reçus ce mois. Projection = moyenne/jour × jours du mois.
   - `attention` si projection > 80 % du revenu, `lourd` si projection ou dépenses > revenu.
 - **Sérieux conducteur** = payé ÷ dû (%).

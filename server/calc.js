@@ -82,26 +82,34 @@ export function vehicleStatus(v, payments, today, maint = [], loans = [], promos
 }
 
 // level : ok | attention (projection > 80% revenu) | lourd (projection > revenu ou déjà dépassé)
-export function budgetHealth(income, expenses, month, today) {
+// Budget du mois.
+// - fixed : dépenses fixes du mois [{ amount, paid }] ; payées, elles sont aussi dans expenses (avec fixed_id).
+// - dailyBudget : budget du jour choisi (sinon : (revenu − fixes) ÷ jours du mois).
+// « Reste » = revenu − dépensé − fixes pas encore payées. Moyenne, projection et budget du jour portent sur les
+// dépenses courantes (hors fixes), les fixes sont ajoutées une fois à la projection.
+export function budgetHealth(income, expenses, month, today, { fixed = [], dailyBudget: chosen = 0 } = {}) {
   const [y, m] = month.split('-').map(Number);
   const dim = new Date(y, m, 0).getDate();
   const current = today.startsWith(month);
   const elapsed = current ? Number(today.slice(8, 10)) : dim;
   const spent = sum(expenses);
-  const avgDaily = elapsed ? spent / elapsed : 0;
-  const projected = current ? Math.round(avgDaily * dim) : spent;
-  const dailyBudget = income / dim;
-  const todaySpent = sum(expenses.filter((e) => e.date === today));
+  const variable = expenses.filter((e) => !e.fixed_id);
+  const varSpent = sum(variable);
+  const fixedTotal = sum(fixed), fixedPaid = sum(fixed.filter((f) => f.paid)), fixedUnpaid = fixedTotal - fixedPaid;
+  const avgDaily = elapsed ? varSpent / elapsed : 0;
+  const projected = current ? Math.round(fixedTotal + avgDaily * dim) : spent + fixedUnpaid;
+  const dailyBudget = chosen > 0 ? chosen : Math.max(0, (income - fixedTotal) / dim);
+  const todaySpent = sum(variable.filter((e) => e.date === today));
   const remainingDays = dim - elapsed;
-  const left = income - spent;
+  const left = income - spent - fixedUnpaid;
   let level = 'ok';
-  if (spent > income || projected > income) level = 'lourd';
+  if (left < 0 || projected > income) level = 'lourd';
   else if (projected > income * 0.8) level = 'attention';
   return {
-    income, spent, left, projected, level, dim, elapsed,
+    income, spent, left, projected, level, dim, elapsed, fixedTotal, fixedPaid, fixedUnpaid,
     avgDaily: Math.round(avgDaily),
-    dailyBudget: Math.round(dailyBudget),
-    // ce qu'on peut encore dépenser par jour jusqu'à la fin du mois
+    dailyBudget: Math.round(dailyBudget), dailyBudgetChosen: chosen > 0,
+    // ce qu'on peut encore dépenser par jour jusqu'à la fin du mois (fixes à payer déjà réservées)
     canSpendPerDay: current && remainingDays > 0 ? Math.max(0, Math.round(left / remainingDays)) : null,
     todaySpent,
     todayHeavy: dailyBudget > 0 && todaySpent > dailyBudget * 1.5,

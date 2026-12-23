@@ -544,3 +544,9 @@ body:not(.desk) h2 span.good { color: var(--good); } body:not(.desk) h2 span.war
 .expq { display: grid; gap: 8px; }
 .expq input[name=amount] { font-size: 22px; font-weight: 600; }
 .expq button.full { margin-top: 2px; }
+
+/* Case à cocher ronde (dépenses fixes payées) */
+.chk { width: 26px; height: 26px; padding: 0 !important; border-radius: 50% !important; border: 1.5px solid var(--mute) !important; background: transparent !important; color: #fff !important; flex: none; display: grid; place-items: center; }
+.chk.on { background: var(--good) !important; border-color: var(--good) !important; }
+.chk svg { width: 16px; height: 16px; stroke-width: 2.6; }
+[data-budget].tap, small.tap { cursor: pointer; }

@@ -12,6 +12,7 @@ const prevMonth = (m) => { const [y, mo] = m.split('-').map(Number); const d = n
 // Icônes au trait, dessinées pour l'app (grille 24).
 // Icônes au trait arrondi (style iOS), 24×24
 const ICONS = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   edit: '<path d="M4 20h4L18.5 9.5a2.1 2.1 0 00-3-3L5 17v3z"/><path d="M14 8l2 2"/>',
   download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/>',
   home: '<rect x="3.5" y="12" width="4" height="8" rx="1.5"/><rect x="10" y="7" width="4" height="13" rx="1.5"/><rect x="16.5" y="3.5" width="4" height="16.5" rx="1.5"/>',
@@ -185,7 +186,7 @@ function ticks(spent, income, elapsed, dim, cls) {
 const todayBlock = (d) => `<div class="today">
   <div class="today-head"><span>Aujourd’hui · ${d.todayItems.length} dépense${d.todayItems.length > 1 ? 's' : ''}</span><b class="num ${d.health.todayHeavy ? 'bad' : ''}">${money(d.health.todaySpent)}</b></div>
   ${d.todayItems.map((e) => `<div class="row sub"><div class="grow">${esc(e.note) || '—'}</div><span class="num">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
-  ${d.health.dailyBudget ? `<small class="mute">Budget du jour ${money(d.health.dailyBudget)} · ${d.health.todaySpent > d.health.dailyBudget ? `dépassé de ${money(d.health.todaySpent - d.health.dailyBudget)}` : `reste ${money(d.health.dailyBudget - d.health.todaySpent)}`}</small>` : ''}
+  ${d.health.dailyBudget ? `<small class="mute tap" data-budget>Budget du jour ${money(d.health.dailyBudget)} · ${d.health.todaySpent > d.health.dailyBudget ? `dépassé de ${money(d.health.todaySpent - d.health.dailyBudget)}` : `reste ${money(d.health.dailyBudget - d.health.todaySpent)}`}</small>` : ''}
 </div>`;
 function wireToday(d) {
   $('#quick').onsubmit = safe(async (e) => {
@@ -196,6 +197,37 @@ function wireToday(d) {
     render();
   });
 }
+// Dépenses fixes du mois : cases à cocher « payé » (cocher crée la dépense, décocher la retire)
+const fixedList = (fixed) => fixed.map((f) => `<div class="row">
+  <button class="chk ${f.paid ? 'on' : ''}" data-fx="${f.id}" data-paid="${f.paid ? 1 : 0}" aria-label="${f.paid ? 'Marquer non payé' : 'Marquer payé'}">${f.paid ? icon('check') : ''}</button>
+  <div class="grow tap" data-fe="${f.id}">${esc(f.label)}<small>${f.paid ? `payé le ${fdate(f.paid_date)}` : f.day ? `prévu le ${f.day}` : 'à payer ce mois'}</small></div>
+  <span class="num ${f.paid ? 'mute' : ''}">${money(f.amount)}</span></div>`).join('');
+const fixedHead = (h) => `<small class="mute">Payé ${money(h.fixedPaid)} sur ${money(h.fixedTotal)}${h.fixedUnpaid ? ` · reste ${money(h.fixedUnpaid)} à payer (déjà réservé dans « Reste »)` : ' · tout est payé'}</small>`;
+function fixedForm(f = {}) {
+  sheet(`<form><h1>${f.id ? 'Modifier' : 'Nouvelle dépense fixe'}</h1>
+    ${field('Nom', 'label', `required value="${esc(f.label)}" placeholder="Loyer, électricité, internet…"`)}
+    ${numField('Montant par mois', 'amount', `required min="1" value="${f.id ? f.amount : ''}"`)}
+    ${numField('Jour du mois (facultatif)', 'day', `min="1" max="31" value="${f.day ?? ''}" placeholder="ex. 5"`)}
+    <small class="mute">Elle revient chaque mois. Il suffit de la cocher quand elle est payée.</small>
+    <button class="full">Enregistrer</button>${f.id ? '<button type="button" class="ghost full danger" id="delF">Retirer de la liste</button>' : ''}</form>`,
+  async (d) => { await api(f.id ? '/fixed/' + f.id : '/fixed', { method: f.id ? 'PUT' : 'POST', body: d }); closeSheet(); render(); });
+  $('#delF') && ($('#delF').onclick = safe(async () => { if (await ask('Retirer cette dépense fixe ?', 'Elle ne reviendra plus les mois suivants. Les paiements déjà faits restent dans les dépenses.', 'Retirer')) { await api('/fixed/' + f.id, { method: 'DELETE' }); closeSheet(); render(); } }));
+}
+// Clic sur une case ou une ligne de dépense fixe ; renvoie true si traité
+async function onFixed(e, fixed) {
+  const c = e.target.closest('[data-fx]'), r = e.target.closest('[data-fe]');
+  if (c) { await api(`/fixed/${c.dataset.fx}/pay`, { body: { month: state.month, paid: c.dataset.paid !== '1' } }); render(); return true; }
+  if (r) { const f = fixed.find((x) => x.id == r.dataset.fe); fixedForm({ ...f, amount: f.amount }); return true; }
+  return false;
+}
+function budgetForm(h) {
+  sheet(`<form><h1>Budget du jour</h1>
+    ${numField('Montant par jour', 'daily_budget', `min="0" value="${h.dailyBudgetChosen ? h.dailyBudget : ''}" placeholder="Automatique"`)}
+    <small class="mute">Vide = automatique : (revenu − dépenses fixes) ÷ jours du mois${h.dailyBudgetChosen ? '' : `, soit ${money(h.dailyBudget)} ce mois`}. Les dépenses fixes ne comptent pas dans le budget du jour.</small>
+    <button class="full">Enregistrer</button></form>`,
+  async (d) => { await api('/settings', { method: 'PUT', body: d }); closeSheet(); toast('Budget du jour enregistré'); render(); });
+}
+
 const delToday = async (e) => {
   const b = e.target.closest('[data-exp]');
   if (!b) return false;
@@ -211,7 +243,7 @@ async function renderHome() {
   const max = Math.max(1, h.dailyBudget * 1.15, ...days.map((x) => d.byDay[x] || 0));
   $('#app').innerHTML = `<div class="bar"><span class="eyebrow" style="flex:1">${fmonth(state.month)}</span>${monthPicker()}${themeBtn()}<button class="icon" id="out" aria-label="Déconnexion">${icon('out')}</button></div>
     ${hero('Reste ce mois', h.left, h.left < 0 ? 'bad' : '')}
-      <span class="verdict ${lc}">${lt}</span>${h.canSpendPerDay != null ? `<span class="mute"> · ${money(h.canSpendPerDay)} / jour possibles</span>` : ''}</div>
+      <span class="verdict ${lc}">${lt}</span>${h.canSpendPerDay != null ? `<span class="mute">${money(h.canSpendPerDay)} / jour possibles jusqu’à la fin du mois</span>` : ''}${h.fixedUnpaid ? `<span class="mute">dont ${money(h.fixedUnpaid)} de dépenses fixes encore à payer</span>` : ''}</div>
     <h2>Dépense du jour</h2>
     <form class="expq" id="quick">
       <input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" aria-label="Montant" required>
@@ -219,6 +251,7 @@ async function renderHome() {
       <button class="full">${icon('plus')} Ajouter la dépense</button>
     </form>
     ${todayBlock(d)}
+    ${d.fixed.length ? `<h2>Dépenses fixes <span>${d.fixed.filter((f) => !f.paid).length} à payer</span></h2>${fixedHead(h)}${fixedList(d.fixed)}` : ''}
     ${ticks(h.spent, h.income, h.elapsed, h.dim, lc)}
     <div class="scale"><span>${pct}% du revenu dépensé</span><span>jour ${h.elapsed}/${h.dim}</span></div>
     <h2>Le mois</h2>
@@ -239,7 +272,7 @@ async function renderHome() {
       <span class="bars"><i style="width:${r.score}%"></i></span><span class="score ${r.score >= 95 ? 'good' : r.score >= 80 ? 'warn' : 'bad'}">${r.score}%</span></div>`).join('')}` : ''}`;
   $('#out').onclick = async () => (await ask('Se déconnecter ?', 'Vous devrez saisir à nouveau votre numéro et votre code.', 'Se déconnecter', false)) && logout();
   wireToday(d);
-  $('#app').onclick = safe(delToday);
+  $('#app').onclick = safe(async (e) => { if (e.target.closest('[data-budget]')) return budgetForm(h); if (!(await onFixed(e, d.fixed))) await delToday(e); });
 }
 
 async function renderHomeDesk() {
@@ -264,7 +297,7 @@ async function renderHomeDesk() {
         ${ticks(h.spent, h.income, h.elapsed, h.dim, lc)}
         <div class="scale"><span>${pct}% du revenu dépensé</span><span>repère orange = rythme normal à cette date</span></div>
       </section>
-      <aside class="panel">${todayBlock(d)}<h2>À retenir <span>${d.advice.length}</span></h2>
+      <aside class="panel">${todayBlock(d)}${d.fixed.length ? `<h2>Dépenses fixes <span>${d.fixed.filter((f) => !f.paid).length} à payer</span></h2>${fixedHead(h)}${fixedList(d.fixed)}` : ''}<h2>À retenir <span>${d.advice.length}</span></h2>
         ${d.advice.map((a) => `<div class="alert ${a.t}">${esc(a.m)}</div>`).join('') || empty('Rien à signaler.')}
         <h2>Ce mois</h2>
         <div class="grid">${kpi('Épargne', h.savingRate + ' %', h.savingRate < 0 ? 'bad' : '')}${kpi('Aujourd’hui', money(h.todaySpent), h.todayHeavy ? 'bad' : '')}
@@ -273,11 +306,12 @@ async function renderHomeDesk() {
     </div>
     <section class="panel"><h2>Flotte <span>${d.fleet.count} véhicules · ${money(d.fleet.weekly)} attendus / sem.</span></h2>${taxiTable(vs)}</section>`;
   wireToday(d);
-  $('#app').onclick = safe(async (e) => { if (await delToday(e)) return; const c = e.target.closest('[data-v]'); if (c) vehicleDetail(vs.find((v) => v.id == c.dataset.v)); });
+  $('#app').onclick = safe(async (e) => { if (e.target.closest('[data-budget]')) return budgetForm(d.health); if (await onFixed(e, d.fixed)) return; if (await delToday(e)) return; const c = e.target.closest('[data-v]'); if (c) vehicleDetail(vs.find((v) => v.id == c.dataset.v)); });
 }
 
 async function renderBudget() {
-  const [inc, exp] = await Promise.all([api('/incomes?month=' + state.month), api('/expenses?month=' + state.month)]);
+  const [inc, exp, d] = await Promise.all([api('/incomes?month=' + state.month), api('/expenses?month=' + state.month), api('/dashboard?month=' + state.month)]);
+  const h = d.health;
   const tInc = inc.reduce((s, x) => s + x.amount, 0), tExp = exp.reduce((s, x) => s + x.amount, 0);
   const byDay = {};
   for (const e of exp) (byDay[e.date] ||= []).push(e);
@@ -285,17 +319,25 @@ async function renderBudget() {
     <h2>Revenus <span>${money(tInc)}</span></h2>
     ${inc.map((i) => `<div class="row"><div class="grow">${esc(i.source)}</div><span class="num good">+${money(i.amount)}</span><button class="del" data-inc="${i.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucune source ce mois.')}
     <div class="bar" style="margin-top:4px"><button class="ghost" id="addInc">Ajouter une source</button>${inc.length ? '' : '<button class="ghost" id="copyInc">Reprendre le mois précédent</button>'}</div>
-    <p class="mute" style="font-size:12px;margin-top:14px">Les versements des taxis s’ajoutent automatiquement au revenu du bilan.</p></section><section>
+    <p class="mute" style="font-size:12px;margin-top:14px">Les versements des taxis s’ajoutent automatiquement au revenu du bilan.</p>
+    <h2>Budget du jour <span>${money(h.dailyBudget)}</span></h2>
+    <div class="row tap" data-budget><div class="grow">${h.dailyBudgetChosen ? 'Montant choisi' : 'Automatique'}<small>${h.dailyBudgetChosen ? 'Touchez pour changer ou revenir en automatique' : '(revenu − dépenses fixes) ÷ jours du mois'}</small></div><span class="mute">${icon('next')}</span></div>
+    <h2>Dépenses fixes <span>${money(h.fixedTotal)} / mois</span></h2>
+    ${d.fixed.length ? fixedHead(h) + fixedList(d.fixed) : empty('Loyer, électricité, internet… Ajoutez-les une fois, cochez-les chaque mois.')}
+    <button class="ghost" id="addFix">Ajouter une dépense fixe</button></section><section>
     <h2>Dépenses <span>${money(tExp)}</span></h2>
     <button class="ghost" id="addExp">Ajouter une dépense</button>
     ${Object.entries(byDay).map(([day, list]) => `<div class="row day"><span class="grow">${fdate(day)}</span><span class="num">${money(list.reduce((s, x) => s + x.amount, 0))}</span></div>
-      ${list.map((e) => `<div class="row sub"><div class="grow">${esc(e.note) || '—'}</div><span class="num">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}`).join('') || empty('Aucune dépense.')}</section></div>`;
+      ${list.map((e) => `<div class="row sub"><div class="grow">${esc(e.note) || '—'}${e.fixed_id ? ' <span class="badge">fixe</span>' : ''}</div><span class="num">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}`).join('') || empty('Aucune dépense.')}</section></div>`;
   $('#addInc').onclick = () => sheet(`<form><h1>Source de revenu</h1>${field('Source (salaire, loyer…)', 'source', 'required')}${numField('Montant mensuel', 'amount', 'required')}<button class="full">Ajouter</button></form>`,
     async (d) => { await api('/incomes', { body: { ...d, month: state.month } }); closeSheet(); render(); });
   $('#copyInc') && ($('#copyInc').onclick = safe(async () => { const r = await api('/incomes/copy', { body: { from: prevMonth(state.month), to: state.month } }); toast(`${r.copied} source(s) reprise(s)`); render(); }));
   $('#addExp').onclick = () => sheet(`<form><h1>Dépense</h1>${numField('Montant', 'amount', 'required')}${field('Pour', 'note')}${field('Date', 'date', `type="date" value="${today()}" required`)}<button class="full">Ajouter</button></form>`,
     async (d) => { await api('/expenses', { body: d }); closeSheet(); render(); });
+  $('#addFix').onclick = () => fixedForm();
   $('#app').onclick = safe(async (e) => {
+    if (e.target.closest('[data-budget]')) return budgetForm(h);
+    if (await onFixed(e, d.fixed)) return;
     const b = e.target.closest('[data-inc],[data-exp]');
     if (!b || !(await ask('Supprimer cette ligne ?', 'Le montant sera retiré du budget.'))) return;
     await api(b.dataset.inc ? '/incomes/' + b.dataset.inc : '/expenses/' + b.dataset.exp, { method: 'DELETE' });
