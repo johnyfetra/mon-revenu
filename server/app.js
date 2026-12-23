@@ -36,6 +36,9 @@ ALTER TABLE oil_changes ADD COLUMN IF NOT EXISTS expense_id INTEGER;
 CREATE INDEX IF NOT EXISTS oil_vehicle ON oil_changes(vehicle_id);
 -- Numéros enregistrés en +261… : ramenés au format local 0… (ignoré si ce numéro existe déjà)
 UPDATE users u SET phone = '0' || substr(u.phone, 5) WHERE u.phone ~ '^[+]261[0-9]{9}$' AND NOT EXISTS (SELECT 1 FROM users x WHERE x.phone = '0' || substr(u.phone, 5));
+-- Emprunts / prêts avec un conducteur, et promotions (remise en % sur le versement, vehicle_id NULL = tous)
+CREATE TABLE IF NOT EXISTS loans (id SERIAL PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE, date TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('emprunt','remboursement','pret')), amount INTEGER NOT NULL, note TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS promos (id SERIAL PRIMARY KEY, vehicle_id INTEGER REFERENCES vehicles(id) ON DELETE CASCADE, date_from TEXT NOT NULL, date_to TEXT NOT NULL, pct INTEGER NOT NULL CHECK (pct BETWEEN 1 AND 100), note TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS payments_vehicle ON payments(vehicle_id);
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
 `;
@@ -137,13 +140,16 @@ app.post('/api/logout', auth(), async (req, res) => {
 // Une requête pour tous les versements et entretiens des véhicules demandés (pas une par véhicule)
 const withStatus = async (vs) => {
   const ids = vs.map((v) => v.id);
-  const [ps, ms] = vs.length ? await Promise.all([
+  const [ps, ms, ls, promos] = vs.length ? await Promise.all([
     q('SELECT * FROM payments WHERE vehicle_id = ANY(?) ORDER BY date DESC, id DESC', ids),
     q('SELECT id, vehicle_id, date, km, cost, kind, label, paid_by, owner_share, by_driver, confirmed FROM oil_changes WHERE vehicle_id = ANY(?) ORDER BY date DESC, id DESC', ids),
-  ]) : [[], []];
+    q('SELECT * FROM loans WHERE vehicle_id = ANY(?) ORDER BY date DESC, id DESC', ids),
+    q('SELECT * FROM promos WHERE vehicle_id IS NULL OR vehicle_id = ANY(?) ORDER BY date_from DESC', ids),
+  ]) : [[], [], [], []];
   return vs.map((v) => {
-    const payments = ps.filter((p) => p.vehicle_id === v.id), maint = ms.filter((m) => m.vehicle_id === v.id);
-    return { ...v, payments, maint, status: vehicleStatus(v, payments, today(), maint) };
+    const of = (xs) => xs.filter((x) => x.vehicle_id === v.id);
+    const payments = of(ps), maint = of(ms), loans = of(ls), vp = promos.filter((p) => p.vehicle_id == null || p.vehicle_id === v.id);
+    return { ...v, payments, maint, loans, promos: vp, status: vehicleStatus(v, payments, today(), maint, loans, vp) };
   });
 };
 const vehiclesQuery = 'SELECT v.*, u.name AS driver_name, u.phone AS driver_phone, u.photo AS driver_photo FROM vehicles v LEFT JOIN users u ON u.id=v.driver_id';
@@ -302,6 +308,23 @@ A.delete('/maint/:id', async (req, res) => {
 // Valider (1) ou refuser (0) un coût déclaré par le conducteur
 A.post('/maint/:id/confirm', async (req, res) => res.json({ ok: !!(await run('UPDATE oil_changes SET confirmed=? WHERE id=? AND by_driver=1', req.body.ok ? 1 : 0, int(req.params.id))) }));
 
+// Emprunt (je lui emprunte), remboursement (je lui rends en espèces), prêt (je lui prête)
+A.post('/vehicles/:id/loans', async (req, res) => {
+  const date = req.body.date || today(), amount = int(req.body.amount), kind = req.body.kind;
+  if (!['emprunt', 'remboursement', 'pret'].includes(kind) || !isDate(date) || !(amount > 0)) return bad(res, 'Type, date et montant requis');
+  if (!(await one('SELECT 1 FROM vehicles WHERE id=?', int(req.params.id)))) return bad(res, 'Véhicule introuvable', 404);
+  res.json(await one('INSERT INTO loans (vehicle_id,date,kind,amount,note) VALUES (?,?,?,?,?) RETURNING *', int(req.params.id), date, kind, amount, String(req.body.note || '').slice(0, 120)));
+});
+A.delete('/loans/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM loans WHERE id=?', int(req.params.id))) }));
+// Promotions : remise en % sur le versement des semaines qui commencent dans la période
+A.get('/promos', async (_, res) => res.json(await q('SELECT p.*, v.name AS vehicle_name FROM promos p LEFT JOIN vehicles v ON v.id=p.vehicle_id ORDER BY date_from DESC')));
+A.post('/promos', async (req, res) => {
+  const { date_from, date_to } = req.body, pct = int(req.body.pct), vid = req.body.vehicle_id ? int(req.body.vehicle_id) : null;
+  if (!isDate(date_from || '') || !isDate(date_to || '') || date_to < date_from || !(pct >= 1 && pct <= 100)) return bad(res, 'Période et remise (1 à 100 %) requises');
+  res.json(await one('INSERT INTO promos (vehicle_id,date_from,date_to,pct,note) VALUES (?,?,?,?,?) RETURNING *', vid, date_from, date_to, pct, String(req.body.note || '').slice(0, 80)));
+});
+A.delete('/promos/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM promos WHERE id=?', int(req.params.id))) }));
+
 // Texte de l'alerte vidange (km ou date), null si rien à faire
 const frDate = (d) => d.split('-').reverse().join('/');
 function oilAlert(v) {
@@ -348,7 +371,7 @@ A.get('/dashboard', async (req, res) => {
 
   const byDay = {};
   for (const e of expenses) byDay[e.date] = (byDay[e.date] || 0) + e.amount;
-  const full = await withStatus(rows), vehicles = full.map(({ payments, maint, photo, driver_photo, ...v }) => v);
+  const full = await withStatus(rows), vehicles = full.map(({ payments, maint, loans, promos, photo, driver_photo, ...v }) => v);
   const fleet = {
     count: vehicles.length,
     weekly: vehicles.reduce((s, v) => s + v.weekly_amount, 0),

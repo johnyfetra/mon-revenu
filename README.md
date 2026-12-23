@@ -21,6 +21,8 @@ Données : Postgres (variable `DATABASE_URL`). Les tables se créent au premier 
 - **Entretien** (vidange, pièce, réparation) : coût + payé par (moi / conducteur) + partage (50/50, moi 100 %, conducteur 100 %).
   - Payé par le conducteur : ma part est déduite de ce qu'il doit (après validation si c'est lui qui l'a déclaré).
   - Payé par moi : le coût va dans mes dépenses et sa part s'ajoute à ce qu'il doit.
+- **Promotion** : remise en % sur le versement des semaines qui commencent dans la période (un véhicule ou tous).
+- **Emprunt** au conducteur = versé d'avance ; **remboursement** en espèces = réduit cette avance ; **prêt** au conducteur = ajouté à ce qu'il doit.
 - **Retard (jours)** = reste ÷ versement journalier.
 - **Vidange** : alerte à 90 % de l'intervalle km, ou 3 jours avant l'intervalle en jours.
 - **Budget** : revenu du mois = sources + versements taxis reçus ce mois. Projection = moyenne/jour × jours du mois.

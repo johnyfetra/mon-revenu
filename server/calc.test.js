@@ -82,3 +82,18 @@ test('semaine : 80 000 dus pour la semaine, 25 000 payés -> reste 55 000, pas d
   // semaine 2 : la semaine 1 n'est pas soldée -> retard 55 000
   assert.equal(vehicleStatus({ type: 'moto', start_date: '2026-12-21', weekly_amount: 80000 }, [{ date: '2026-12-22', amount: 25000 }], '2026-12-28').arrears, 55000);
 });
+
+test('promo fêtes -50 % et emprunt au conducteur', () => {
+  const v = { id: 1, type: 'moto', start_date: '2026-12-21', weekly_amount: 80000 };
+  const promos = [{ vehicle_id: null, date_from: '2026-12-28', date_to: '2027-01-03', pct: 50 }];
+  // semaine 2 (28/12) à moitié prix : 80 000 + 40 000
+  let s = vehicleStatus(v, [{ date: '2026-12-22', amount: 80000 }], '2026-12-29', [], [], promos);
+  assert.equal(s.rent, 120000);
+  assert.equal(s.discount, 50);
+  assert.equal(s.balance, -40000);
+  assert.equal(s.arrears, 0);
+  // j'emprunte 100 000 : il a de l'avance ; je rembourse 30 000 en espèces
+  s = vehicleStatus(v, [], '2026-12-23', [], [{ kind: 'emprunt', amount: 100000 }, { kind: 'remboursement', amount: 30000 }]);
+  assert.equal(s.balance, -10000);
+  assert.equal(s.loanCredit, 70000);
+});

@@ -28,22 +28,39 @@ export function maintBalance(maint, start) {
 // Par semaine de contrat (à partir de start_date) : le versement de la semaine est dû en entier d'ici la fin de la semaine.
 // - due : semaines commencées × versement + part conducteur des entretiens ; balance < 0 = reste à payer cette semaine
 // - arrears : ce qui manque sur les semaines déjà terminées = vrai retard
-export function vehicleStatus(v, payments, today, maint = []) {
+// Remise (promo) d'une semaine : la plus forte promo qui couvre le 1er jour de la semaine (vehicle_id null = tous).
+export const weekDiscount = (v, weekStart, promos = []) =>
+  Math.max(0, ...promos.filter((p) => (p.vehicle_id == null || p.vehicle_id === v.id) && p.date_from <= weekStart && weekStart <= p.date_to).map((p) => p.pct));
+// Emprunts : j'emprunte au conducteur (il a « payé d'avance »), je le rembourse en espèces, ou je lui prête (il doit plus).
+export function loanBalance(loans = []) {
+  let credit = 0, owed = 0;
+  for (const l of loans) {
+    if (l.kind === 'emprunt') credit += l.amount;
+    else if (l.kind === 'remboursement') credit -= l.amount;
+    else if (l.kind === 'pret') owed += l.amount;
+  }
+  return { credit, owed };
+}
+export function vehicleStatus(v, payments, today, maint = [], loans = [], promos = []) {
   const days = Math.max(0, daysBetween(v.start_date, today) + 1);
   const weeks = Math.ceil(days / 7);
   const weekStart = weeks ? addDays(v.start_date, (weeks - 1) * 7) : v.start_date, weekEnd = addDays(weekStart, 6);
   const weekDaysLeft = Math.max(0, daysBetween(today, weekEnd)); // 0 = dernier jour de la semaine
-  const rent = weeks * v.weekly_amount;
-  const { credit, owed } = maintBalance(maint, v.start_date);
-  const due = rent + owed;
-  const paid = sum(payments) + credit;
+  // versement de chaque semaine commencée, remise déduite
+  const weekDue = Array.from({ length: weeks }, (_, i) => Math.round((v.weekly_amount * (100 - weekDiscount(v, addDays(v.start_date, i * 7), promos))) / 100));
+  const rent = weekDue.reduce((t, x) => t + x, 0);
+  const discount = weeks ? weekDiscount(v, weekStart, promos) : 0;
+  const m = maintBalance(maint, v.start_date), l = loanBalance(loans);
+  const credit = m.credit, owed = m.owed;
+  const due = rent + owed + l.owed;
+  const paid = sum(payments) + credit + l.credit;
   const balance = paid - due; // >= 0 : semaine réglée / avance
-  const arrears = Math.max(0, Math.max(0, weeks - 1) * v.weekly_amount + owed - paid);
+  const arrears = Math.max(0, rent - (weekDue.at(-1) || 0) + owed + l.owed - paid);
   const daily = v.weekly_amount / 7;
   const lateDays = arrears > 0 && daily > 0 ? Math.ceil(arrears / daily) : 0;
   const lastPayment = payments.map((p) => p.date).sort().at(-1) || null;
   // sérieux = rythme réel : payé / dû au prorata des jours (pas pénalisé en début de semaine)
-  const pace = Math.round((v.weekly_amount * days) / 7) + owed;
+  const pace = Math.round(((weekDue.at(-1) ?? v.weekly_amount) * days) / 7) + owed + l.owed;
   const score = pace > 0 ? Math.min(100, Math.round((paid / pace) * 100)) : 100;
 
   let oil = null;
@@ -61,7 +78,7 @@ export function vehicleStatus(v, payments, today, maint = []) {
       daysLeft: byDate ? v.oil_interval_days - daysSince : null, // < 0 : date dépassée
     };
   }
-  return { days, weeks, weekStart, weekEnd, weekDaysLeft, rent, due, paid, balance, arrears, lateDays, lastPayment, score, oil, maintCredit: credit, maintOwed: owed };
+  return { days, weeks, weekStart, weekEnd, weekDaysLeft, rent, discount, due, paid, balance, arrears, lateDays, lastPayment, score, oil, maintCredit: credit, maintOwed: owed, loanCredit: l.credit, loanOwed: l.owed };
 }
 
 // level : ok | attention (projection > 80% revenu) | lourd (projection > revenu ou déjà dépassé)

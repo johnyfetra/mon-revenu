@@ -341,11 +341,12 @@ const taxiTable = (vs) => vs.length ? `<table class="tbl"><thead><tr><th>Véhicu
 
 async function renderTaxis() {
   const vs = await api('/vehicles');
-  $('#app').innerHTML = `${topBar('Taxis', `<button class="acc" id="addV">${icon('plus')}Ajouter</button>`)}
+  $('#app').innerHTML = `${topBar('Taxis', `<button class="ghost" id="promo">Promotions</button><button class="acc" id="addV">${icon('plus')}Ajouter</button>`)}
     ${isDesk() ? taxiTable(vs) : vs.map((v) => `<div class="taxi" data-v="${v.id}"><div class="ic">${thumb(v.photo, icon(v.type))}</div>
       <div class="grow" style="flex:1;min-width:0"><b>${esc(v.name)}</b>${plate(v)}<br><small class="mute">${esc(v.driver_name || 'Sans conducteur')} · ${money(v.weekly_amount)}/sem.</small></div>
       <div style="text-align:right;display:grid;gap:4px;justify-items:end">${statusBadge(v.status)}${oilBadge(v)}</div></div>`).join('') || empty('Aucun taxi. Ajoutez une moto ou un vélo.')}`;
   $('#addV').onclick = () => vehicleForm();
+  $('#promo').onclick = safe(promosSheet);
   $('#app').onclick = (e) => { const c = e.target.closest('[data-v]'); if (c) vehicleDetail(vs.find((v) => v.id == c.dataset.v)); };
 }
 
@@ -398,6 +399,34 @@ const maintRow = (m, admin, v) => `<div class="row sub"><div class="grow">${KIND
   <span class="num">${m.cost ? money(m.cost) : '—'}</span>${admin && m.by_driver && m.cost && m.confirmed == null ? `<button class="ghost" data-mc="${m.id}" data-ok="1">Valider</button><button class="ghost danger" data-mc="${m.id}" data-ok="0">Refuser</button>` : ''}${admin ? `<button class="del" data-md="${m.id}" aria-label="Supprimer">${icon('x')}</button>` : ''}</div>`;
 // Détail du dû : loyer + part conducteur des entretiens ; payé : versements + part propriétaire avancée par le conducteur
 const maintNote = (s) => s.maintOwed || s.maintCredit ? `<small class="mute">Versements ${money(s.rent)}${s.maintOwed ? ` + entretien ${money(s.maintOwed)}` : ''} à payer${s.maintCredit ? ` · entretien avancé par le conducteur : −${money(s.maintCredit)}` : ''}</small>` : '';
+// Emprunts / prêts avec le conducteur
+const LOAN = { emprunt: ['J’ai emprunté', 'good', 'il ne me verse pas cette somme'], remboursement: ['Je l’ai remboursé', 'warn', 'en espèces'], pret: ['Je lui ai prêté', 'warn', 'il me le rendra avec ses versements'] };
+const DLOAN = { emprunt: 'Le propriétaire vous a emprunté', remboursement: 'Il vous a remboursé', pret: 'Il vous a prêté' };
+const loanRow = (l, admin) => `<div class="row sub"><div class="grow">${admin ? LOAN[l.kind][0] : DLOAN[l.kind]}${l.note ? ' · ' + esc(l.note) : ''}<small>${fdate(l.date)}${admin ? ' · ' + LOAN[l.kind][2] : ''}</small></div>
+  <span class="num ${LOAN[l.kind][1]}">${money(l.amount)}</span>${admin ? `<button class="del" data-ld="${l.id}" aria-label="Supprimer">${icon('x')}</button>` : ''}</div>`;
+const loanSummary = (s) => s.loanCredit || s.loanOwed ? `<small class="mute">${s.loanCredit > 0 ? `Je lui dois encore jusqu’à ${money(s.loanCredit)} (compté comme versé d’avance)` : ''}${s.loanCredit < 0 ? `Remboursé en trop : ${money(-s.loanCredit)}` : ''}${s.loanOwed ? `${s.loanCredit ? ' · ' : ''}Prêté : ${money(s.loanOwed)} (ajouté à ce qu’il doit)` : ''}</small>` : '';
+function loanForm(v, kind, onDone) {
+  sheet(`<form><h1>${LOAN[kind][0]}</h1><input type="hidden" name="kind" value="${kind}">
+    ${numField('Montant', 'amount', 'required')}${field('Date', 'date', `type="date" value="${today()}"`)}${field('Note (facultatif)', 'note', 'placeholder="Pourquoi ?"')}
+    <small class="mute">${{ emprunt: 'Compté comme un versement d’avance : il ne paiera pas cette somme sur ses prochains versements.', remboursement: 'Vous lui rendez de l’argent en espèces : cela réduit son avance.', pret: 'Ajouté à ce qu’il doit, il le rendra avec ses versements.' }[kind]}</small>
+    <button class="full">Enregistrer</button></form>`,
+  async (d) => { await api(`/vehicles/${v.id}/loans`, { body: d }); toast('Enregistré'); onDone(); });
+}
+const promoTag = (s) => s.discount ? ` · <b class="good">promo −${s.discount} %</b>` : '';
+async function promosSheet() {
+  const [ps, vs] = await Promise.all([api('/promos'), api('/vehicles')]);
+  sheet(`<form><h1>Promotions</h1><p class="mute" style="font-size:13px;margin:0 0 8px">Remise sur le versement des semaines qui commencent dans la période (ex. fêtes : −50 %).</p>
+    <div class="grid" style="border:0"><div>${numField('Remise (%)', 'pct', 'required min="1" max="100" value="50"')}</div>
+    <div><label>Véhicule</label><select name="vehicle_id"><option value="">Tous</option>${vs.map((v) => `<option value="${v.id}">${esc(v.name)}</option>`).join('')}</select></div>
+    <div>${field('Du', 'date_from', `type="date" required value="${today()}"`)}</div><div>${field('Au', 'date_to', 'type="date" required')}</div></div>
+    ${field('Note', 'note', 'placeholder="Fêtes de fin d’année"')}
+    <button class="full">Ajouter la promotion</button></form>
+    <h2>En place <span>${ps.length}</span></h2>
+    ${ps.map((p) => `<div class="row sub"><div class="grow">−${p.pct} % · ${esc(p.vehicle_name || 'Tous les véhicules')}<small>du ${fdate(p.date_from)} au ${fdate(p.date_to)}${p.note ? ' · ' + esc(p.note) : ''}</small></div><button class="del" data-pd="${p.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucune promotion.')}`,
+  async (d) => { await api('/promos', { body: d }); toast('Promotion ajoutée'); promosSheet(); render(); });
+  $('.sheet-body').onclick = safe(async (e) => { const b = e.target.closest('[data-pd]'); if (b && (await ask('Supprimer cette promotion ?', 'Les versements dus seront recalculés.'))) { await api('/promos/' + b.dataset.pd, { method: 'DELETE' }); promosSheet(); render(); } });
+}
+
 function maintForm(v, kind, onDone) {
   const moto = v.type === 'moto';
   sheet(`<form><h1>${kind === 'vidange' ? 'Vidange faite' : 'Pièce / réparation'}</h1>
@@ -430,7 +459,7 @@ function vehicleDetail(v) {
   const s = v.status, o = s.oil;
   sheet(`<div class="bar"><div class="taxi" style="border:0;padding:0;flex:1;cursor:default"><div class="ic">${thumb(v.photo, icon(v.type))}</div><div><h1>${esc(v.name)}${plate(v)}</h1><small class="mute">${v.driver_photo ? `<img class="ph mini" src="${esc(v.driver_photo)}" alt="">` : ''}${esc(v.driver_name || 'Sans conducteur')}${v.model ? ' · ' + esc(v.model) : ''}</small></div></div><button class="ghost" id="edit">Modifier</button></div>
     ${hero(s.balance < 0 ? 'Reste à payer cette semaine' : s.balance > 0 ? 'Avance' : 'Semaine réglée', Math.abs(s.balance), s.balance < 0 ? (s.arrears ? 'bad' : 'warn') : 'good')}
-      <span class="mute">${weekLabel(s)} · ${money(v.weekly_amount)}/sem.${s.lastPayment ? ` · dernier versement ${fdate(s.lastPayment)}` : ''}</span></div>
+      <span class="mute">${weekLabel(s)} · ${money(v.weekly_amount)}/sem.${promoTag(s)}${s.lastPayment ? ` · dernier versement ${fdate(s.lastPayment)}` : ''}</span></div>
     <div class="grid grid3">${kpi(`Dû · ${s.weeks} sem.`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.arrears ? money(s.arrears) : '—', s.arrears ? 'bad' : '')}</div>${maintNote(s)}
     <form class="quick" id="pay" style="margin-top:12px"><input name="amount" type="number" inputmode="numeric" placeholder="Versement reçu" required><input name="date" type="date" value="${today()}"><button aria-label="Ajouter">${icon('plus')}</button></form>
     ${o ? `<h2>Vidange ${o.due ? '<span class="warn">à faire</span>' : '<span class="good">OK</span>'}</h2>
@@ -440,6 +469,9 @@ function vehicleDetail(v) {
     ${v.maint.length ? `<small class="mute">Total ${money(v.maint.reduce((t, m) => t + m.cost, 0))} · ma part ${money(v.maint.reduce((t, m) => t + ownerPart(m), 0))}</small>` : ''}
     <div class="bar">${v.type === 'moto' ? `<button class="ghost" data-mf="vidange">${icon('drop')} Vidange faite</button>` : ''}<button class="ghost" data-mf="piece">${icon('plus')} Pièce / réparation</button></div>
     ${v.maint.map((m) => maintRow(m, true, v)).join('') || empty('Aucun entretien noté.')}
+    <h2>Emprunts / prêts <span>${v.loans.length}</span></h2>${loanSummary(s)}
+    <div class="bar"><button class="ghost" data-lf="emprunt">J’ai emprunté</button><button class="ghost" data-lf="remboursement">J’ai remboursé</button><button class="ghost" data-lf="pret">Je prête</button></div>
+    ${v.loans.map((l) => loanRow(l, true)).join('')}
     <h2>Versements <span>${v.payments.length}</span></h2>${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div>${payStat(p)}<span class="num">${money(p.amount)}</span>${p.confirmed === 1 ? '' : `<button class="del" data-pe="${p.id}" aria-label="Modifier">${icon('edit')}</button>`}<button class="del" data-p="${p.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucun versement.')}
     <button class="ghost danger" id="delV" style="margin-top:12px">Supprimer ce taxi</button>`);
   const reload = async () => { const all = await api('/vehicles'); render(); vehicleDetail(all.find((x) => x.id === v.id)); };
@@ -449,7 +481,9 @@ function vehicleDetail(v) {
     async (d) => { await api('/vehicles/' + v.id, { method: 'PUT', body: d }); reload(); }));
   $('#delV').onclick = safe(async () => { if (!(await ask('Supprimer ce taxi ?', 'Le véhicule, ses versements et son historique de vidange seront effacés.'))) return; await api('/vehicles/' + v.id, { method: 'DELETE' }); closeSheet(); render(); });
   $('.sheet-body').addEventListener('click', safe(async (e) => {
-    const b = e.target.closest('[data-p],[data-pe],[data-mf],[data-md],[data-mc]'); if (!b) return;
+    const b = e.target.closest('[data-p],[data-pe],[data-mf],[data-md],[data-mc],[data-lf],[data-ld]'); if (!b) return;
+    if (b.dataset.lf) return loanForm(v, b.dataset.lf, reload);
+    if (b.dataset.ld) { if (await ask('Supprimer cette ligne ?', 'Le reste à payer sera recalculé.')) { await api('/loans/' + b.dataset.ld, { method: 'DELETE' }); reload(); } return; }
     if (b.dataset.pe) {
       const p = v.payments.find((x) => x.id == b.dataset.pe);
       return sheet(`<form><h1>Modifier le versement</h1>${numField('Montant', 'amount', `required value="${p.amount}"`)}${field('Date', 'date', `type="date" required value="${p.date}"`)}
@@ -512,7 +546,7 @@ async function renderDriver() {
     ${(state.notes || []).map((n) => `<div class="alert ${n.t}">${esc(n.m)}</div>`).join('')}
     ${vs.map((v) => { const s = v.status, o = s.oil; return `<section style="margin-bottom:28px">
       <div class="taxi" style="cursor:default"><div class="ic">${thumb(v.photo, icon(v.type))}</div><div class="grow" style="flex:1"><b>${esc(v.name)}</b>${plate(v)}<br><small class="mute">${money(v.weekly_amount)} / semaine</small></div>${statusBadge(s)}</div>
-      ${hero(s.balance < 0 ? 'Reste à payer cette semaine' : 'Semaine réglée', Math.abs(s.balance), s.balance < 0 ? (s.arrears ? 'bad' : 'warn') : 'good')}${s.balance > 0 ? '<span class="good">d’avance</span>' : ''}<span class="mute">${weekLabel(s)}</span></div>
+      ${hero(s.balance < 0 ? 'Reste à payer cette semaine' : 'Semaine réglée', Math.abs(s.balance), s.balance < 0 ? (s.arrears ? 'bad' : 'warn') : 'good')}${s.balance > 0 ? '<span class="good">d’avance</span>' : ''}<span class="mute">${weekLabel(s)}${promoTag(s)}</span></div>
       <div class="grid grid3">${kpi(`Dû · ${s.weeks} sem.`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.arrears ? money(s.arrears) : '—', s.arrears ? 'bad' : '')}</div>${maintNote(s)}
       ${o ? `<h2>Vidange ${o.due ? '<span class="warn">bientôt</span>' : '<span class="good">OK</span>'}</h2>
         <div class="row">${icon('drop')}<div class="grow">${o.nextKm != null ? `Prochaine vidange à <b class="num">${fmt(o.nextKm)} km</b>` : `${fmt(o.kmSince)} km depuis la dernière`}<small>compteur ${fmt(v.current_km)} km${o.kmLeft != null ? ` · ${o.kmLeft > 0 ? `encore ${fmt(o.kmLeft)} km` : `dépassée de ${fmt(-o.kmLeft)} km`}` : ''}</small></div></div>${oilDate(v, o)}
@@ -521,6 +555,7 @@ async function renderDriver() {
       <h2>Entretien <span>${v.maint.length}</span></h2>
       <div class="bar">${v.type === 'moto' ? `<button class="ghost" data-dm="${v.id}" data-k="vidange">${icon('drop')} Vidange faite</button>` : ''}<button class="ghost" data-dm="${v.id}" data-k="piece">${icon('plus')} Pièce / réparation</button></div>
       ${v.maint.map((m) => maintRow(m, false, v)).join('')}
+      ${v.loans.length ? `<h2>Emprunts / prêts <span>${v.loans.length}</span></h2>${v.loans.map((l) => loanRow(l, false)).join('')}` : ''}
       <h2>Mes versements <span>${v.payments.length}</span></h2><small class="mute">Vérifiez chaque versement noté par le propriétaire.</small>
       ${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div><span class="num">${money(p.amount)}</span>${p.confirmed == null ? `<button class="ghost" data-cf="${p.id}" data-ok="1">Confirmer</button><button class="ghost danger" data-cf="${p.id}" data-ok="0">Contester</button>` : payStat(p)}</div>`).join('') || empty('Aucun versement.')}
     </section>`; }).join('') || empty('Aucun véhicule assigné.')}`;
