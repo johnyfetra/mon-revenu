@@ -3,6 +3,7 @@ import pg from 'pg';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { vehicleStatus, budgetHealth, ownerPart, commerceStats } from './calc.js';
+import { analyze, fallbackReply, SYSTEM_PROMPT } from './coach.js';
 
 // Postgres (Neon). Les requêtes s'écrivent avec des ? : converties en $1, $2… ici.
 pg.types.setTypeParser(20, Number); // sum()/count() en bigint -> nombre JS
@@ -553,7 +554,7 @@ A.post('/commerce/items/:id/sales', async (req, res) => {
 });
 A.delete('/sales/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM sales WHERE id=?', int(req.params.id))) }));
 
-// Chiffres d'un mois (revenus, dépenses, fixes, santé du budget)
+// Chiffres d'un mois (revenus, dépenses, fixes, santé du budget) : utilisés par le bilan et par le coach
 async function monthData(month) {
   const { since, inc } = await startOf(month);
   const [sources, expenses, { s: taxiIncome }, fixed, dailyBudget, { s: salesIncome }, { s: invest }] = await Promise.all([
@@ -569,6 +570,46 @@ async function monthData(month) {
   const health = budgetHealth(sources.reduce((s, x) => s + x.amount, 0) + taxiIncome + salesIncome, expenses, month, today(), { fixed, dailyBudget: int(dailyBudget || 0) || 0, invest, firstDay: since ? +since.slice(8, 10) : 1 });
   return { month, since, sources, expenses, taxiIncome, salesIncome, fixed, health };
 }
+
+// --- Coach : analyse des 6 derniers mois + chat (IA via la passerelle Neon, sinon réponses calculées) ---
+async function coachAnalysis() {
+  // 6 derniers mois au plus, à partir du premier mois qui a des données (chaque mois coûte une dizaine de requêtes)
+  const cur = today().slice(0, 7), list = [cur];
+  const { m: first } = await one(`SELECT least((SELECT min(substr(date,1,7)) FROM expenses), (SELECT min(month) FROM incomes), (SELECT min(substr(date,1,7)) FROM payments)) m`);
+  while (list.length < 6 && first && prevMonth(list[0]) >= first) list.unshift(prevMonth(list[0]));
+  const [months, rows] = await Promise.all([Promise.all(list.map(monthData)), q(vehiclesQuery)]);
+  const vs = await withStatus(rows);
+  const fleet = { weekly: vs.reduce((t, v) => t + v.weekly_amount, 0), arrears: vs.reduce((t, v) => t + v.status.arrears, 0), late: vs.filter((v) => v.status.arrears > 0).length };
+  return analyze(months, today(), fleet);
+}
+const AI_MODEL = process.env.AI_MODEL || 'gpt-oss-120b';
+// Renvoie le texte de l'IA, ou { error } si elle n'est pas joignable (pas de crédits, pas de clé, délai dépassé)
+async function askAI(messages, analysis) {
+  const base = process.env.NEON_AI_GATEWAY_BASE_URL, key = process.env.NEON_AI_GATEWAY_TOKEN;
+  if (!base || !key) return { error: 'Passerelle IA non configurée' };
+  try {
+    const r = await fetch(`${base}/v1/chat/completions`, {
+      method: 'POST', signal: AbortSignal.timeout(45000),
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: AI_MODEL, temperature: 0.3, max_tokens: 900,
+        messages: [{ role: 'system', content: `${SYSTEM_PROMPT}\n\nAnalyse du ${analysis.today} :\n${JSON.stringify(analysis)}` }, ...messages] }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { error: r.status === 403 ? 'IA pas encore activée : crédits à ajouter sur Neon (Billing)' : `IA indisponible (${r.status})` };
+    const text = j.choices?.[0]?.message?.content?.trim();
+    return text ? { text } : { error: 'Réponse IA vide' };
+  } catch (e) { return { error: e.name === 'TimeoutError' ? 'IA trop lente' : 'IA injoignable' }; }
+}
+A.get('/coach', async (_, res) => res.json(await coachAnalysis()));
+A.post('/coach/chat', async (req, res) => {
+  // historique envoyé par la page : 10 derniers messages, texte seulement
+  const messages = (Array.isArray(req.body.messages) ? req.body.messages : []).slice(-10)
+    .filter((m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) }));
+  if (messages.at(-1)?.role !== 'user') return bad(res, 'Question requise');
+  const analysis = await coachAnalysis(), ai = await askAI(messages, analysis);
+  res.json(ai.text ? { reply: ai.text, source: 'ia' } : { reply: fallbackReply(messages.at(-1).content, analysis), source: 'analyse', note: ai.error });
+});
 
 // KPI pour décider
 A.get('/dashboard', async (req, res) => {

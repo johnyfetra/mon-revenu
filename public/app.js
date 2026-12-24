@@ -12,6 +12,7 @@ const prevMonth = (m) => { const [y, mo] = m.split('-').map(Number); const d = n
 // Icônes au trait, dessinées pour l'app (grille 24).
 // Icônes au trait arrondi (style iOS), 24×24
 const ICONS = {
+  chat: '<path d="M5 18.5V6.5A2.5 2.5 0 017.5 4h9A2.5 2.5 0 0119 6.5v7a2.5 2.5 0 01-2.5 2.5H9l-4 3.5z"/><path d="M9 9h6M9 12.5h4"/>',
   bag: '<path d="M5 8h14l-1 11.5a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 016 19.5z"/><path d="M9 8V6.5a3 3 0 016 0V8"/>',
   sync: '<path d="M20 11a8 8 0 00-14.5-4.5L4 8M4 13a8 8 0 0014.5 4.5L20 16"/><path d="M4 4v4h4M20 20v-4h-4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
@@ -161,7 +162,7 @@ function renderPinChange() {
 }
 
 // ---------- Admin ----------
-const TABS = [['home', 'home', 'Bilan'], ['budget', 'budget', 'Budget'], ['taxis', 'moto', 'Taxis'], ['commerce', 'bag', 'Commerce'], ['drivers', 'users', 'Équipe'], ['app', 'download', 'App']];
+const TABS = [['home', 'home', 'Bilan'], ['coach', 'chat', 'Coach'], ['budget', 'budget', 'Budget'], ['taxis', 'moto', 'Taxis'], ['commerce', 'bag', 'Commerce'], ['drivers', 'users', 'Équipe'], ['app', 'download', 'App']];
 // Web large = tableau de bord pro ; APK (Capacitor) ou petit écran = interface mobile.
 const isDesk = () => !window.Capacitor && matchMedia('(min-width: 960px)').matches;
 function renderTabs() {
@@ -759,6 +760,60 @@ function itemSheet(it) {
   $('.sheet-body').onclick = safe(async (e) => { const b = e.target.closest('[data-sd]'); if (b && (await ask('Supprimer cette vente ?', 'Le stock et le bénéfice seront recalculés.'))) { await api('/sales/' + b.dataset.sd, { method: 'DELETE' }); closeSheet(); render(); } });
 }
 
+// ---------- Coach : analyse de la situation + chat ----------
+const ASK = ['Quelle est ma situation ?', 'Combien je peux épargner par mois ?', 'À quoi dois-je faire attention ?', 'Où va mon argent ?', 'Comment épargner plus ?'];
+// texte du coach : échappé, **gras** et retours à la ligne
+const richText = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
+const loadChat = () => { try { return JSON.parse(localStorage.getItem('coachChat') || '[]'); } catch { return []; } };
+const saveChat = (c) => { try { localStorage.setItem('coachChat', JSON.stringify(c.slice(-30))); } catch { } };
+async function renderCoach() {
+  const a = await api('/coach'), chat = (state.chat ??= loadChat());
+  const tone = a.score >= 75 ? 'good' : a.score >= 50 ? 'warn' : 'bad';
+  const maxSaved = Math.max(1, ...a.history.map((m) => Math.abs(m.saved)));
+  const msgs = () => (chat.length ? chat : [{ role: 'assistant', content: 'Bonjour ! Je suis votre coach budget. Je lis vos revenus, dépenses, fixes et taxis pour vous dire où vous en êtes. Posez-moi une question ou touchez une suggestion.' }])
+    .map((m) => `<div class="msg ${m.role === 'user' ? 'me' : 'bot'}"><div>${richText(m.content)}</div>${m.source === 'analyse' ? '<small>réponse calculée sans IA</small>' : ''}</div>`).join('');
+  $('#app').innerHTML = `${topBar('Coach', '<span class="mute" style="font-size:13px">analyse mise à jour à chaque ouverture</span>')}
+    <div class="coach">
+      <div class="coach-l">
+        <section class="panel score-card">
+          <div class="ring ${tone}" style="--p:${a.score}"><b>${a.score}</b><small>/100</small></div>
+          <div><h2>Score discipline</h2><p class="mute">${a.disciplinePct} % des jours dans le budget du jour (${a.trackedDays} j suivis)${a.streak ? ` · série de ${a.streak} j` : ''}, épargne prévue ${a.savingRate} %.</p></div>
+        </section>
+        <section class="panel"><h2>Votre situation</h2>
+          <div class="grid g4">${mkpi('Disponible', money(a.available), 'après fixes à payer')}${mkpi('Fin de ce mois', money(a.endSaving), `si ${money(a.dailyBudget)} / jour`, a.endSaving < 0 ? 'bad' : 'good')}
+            ${mkpi('Épargne / mois', money(a.typicalSaving), 'si rien ne change', a.typicalSaving < 0 ? 'bad' : 'good')}${mkpi('L’argent tient', a.daysCovered != null ? `${fmt(a.daysCovered)} j` : '—', a.dailyBudget ? `à ${money(a.dailyBudget)} / jour` : '')}</div>
+          ${[...a.alerts, ...a.good].map((x) => `<div class="alert ${x.t}">${esc(x.m)}</div>`).join('') || empty('Rien à signaler.')}
+        </section>
+        <section class="panel"><h2>Où va l’argent <span>${money(a.varSpent)} ce mois</span></h2>
+          ${a.topCategories.map((c) => `<div class="cat"><span>${esc(c.name)}</span><i><b style="width:${c.share}%"></b></i><span class="num">${money(c.total)} · ${c.share} %</span></div>`).join('') || empty('Aucune dépense courante ce mois.')}
+          <h2 style="margin-top:18px">Épargne par mois</h2>
+          <div class="hist">${a.history.map((m) => `<div class="${m.saved < 0 ? 'neg' : ''} ${m.projected ? 'proj' : ''}" title="${fmonth(m.month)} : ${money(m.saved)}"><i style="height:${Math.round((Math.abs(m.saved) / maxSaved) * 100)}%"></i><small>${fmonth(m.month).slice(0, 4)}</small></div>`).join('') || empty('Pas encore d’historique.')}</div>
+          <small class="mute">${a.avgSaving != null ? `Moyenne des mois passés : ${money(a.avgSaving)}. ` : ''}Barre claire = mois en cours (prévision).</small>
+        </section>
+      </div>
+      <section class="panel chat">
+        <div class="chat-head"><span class="sum-i acc">${icon('chat')}</span><div><b>Coach budget</b><small class="mute">vos chiffres, expliqués</small></div>${chat.length ? '<button class="ghost" id="chatClear">Effacer</button>' : ''}</div>
+        <div class="msgs" id="msgs">${msgs()}</div>
+        <div class="chips">${ASK.map((x) => `<button type="button" class="ghost" data-ask="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+        <form class="quick" id="chatF"><input name="q" placeholder="Posez une question sur votre budget…" autocomplete="off" required maxlength="500"><button aria-label="Envoyer">${icon('next')}</button></form>
+      </section>
+    </div>`;
+  const box = $('#msgs'), f = $('#chatF');
+  box.scrollTop = box.scrollHeight;
+  const send = safe(async (text) => {
+    if (!text.trim() || f.dataset.busy) return;
+    f.dataset.busy = 1; chat.push({ role: 'user', content: text.trim() }); box.innerHTML = msgs() + '<div class="msg bot typing"><div><i></i><i></i><i></i></div></div>'; box.scrollTop = box.scrollHeight;
+    try {
+      const r = await api('/coach/chat', { body: { messages: chat.map(({ role, content }) => ({ role, content })) } });
+      chat.push({ role: 'assistant', content: r.reply, source: r.source });
+      if (r.note && !state.aiNote) { state.aiNote = 1; toast(r.note); }
+    } catch (e) { chat.pop(); throw e; } finally { delete f.dataset.busy; saveChat(chat); box.innerHTML = msgs(); box.scrollTop = box.scrollHeight; }
+  });
+  f.onsubmit = (e) => { e.preventDefault(); const t = f.q.value; f.q.value = ''; send(t); };
+  $('.chips').onclick = (e) => { const b = e.target.closest('[data-ask]'); if (b) send(b.dataset.ask); };
+  $('#chatClear') && ($('#chatClear').onclick = () => { chat.length = 0; saveChat(chat); render(); });
+}
+
 // Téléchargement de l'APK Android (pour moi et pour les conducteurs)
 const APK = new URL('MonRevenu.apk', location.origin + '/').href;
 function renderApp() {
@@ -866,7 +921,7 @@ const render = safe(async () => {
   if (state.user.role === 'driver') { await notes; return renderDriver(); }
   renderTabs();
   notes.then(() => state.user && renderTabs());
-  await { home: isDesk() ? renderHomeDesk : renderHome, budget: renderBudget, taxis: renderTaxis, commerce: renderCommerce, drivers: renderDrivers, app: renderApp }[state.tab]();
+  await { home: isDesk() ? renderHomeDesk : renderHome, budget: renderBudget, taxis: renderTaxis, commerce: renderCommerce, drivers: renderDrivers, app: renderApp, coach: renderCoach }[state.tab]();
 });
 matchMedia('(min-width: 960px)').addEventListener('change', render);
 
