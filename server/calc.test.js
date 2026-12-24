@@ -126,3 +126,23 @@ test('commerce : bénéfice sur les unités vendues et stock restant', () => {
   // achats du mois réservés dans le reste
   assert.equal(budgetHealth(1000000, [], '2026-12', '2026-12-10', { invest: 500000 }).left, 500000);
 });
+
+test('budget: nouveau départ en cours de mois', () => {
+  // départ le 23, aujourd'hui le 24 : 2 jours suivis sur 9 restants
+  const ex = [{ date: '2026-12-23', amount: 20000 }, { date: '2026-12-24', amount: 10000 }];
+  const h = budgetHealth(900000, ex, '2026-12', '2026-12-24', { firstDay: 23 });
+  assert.equal(h.avgDaily, 15000);
+  assert.equal(h.projected, 135000); // 15 000 × 9 jours
+  assert.equal(h.dailyBudget, 100000); // 900 000 / 9
+  assert.equal(h.canSpendPerDay, 124286); // (900 000 − 30 000) / 7
+});
+
+test('budget: métriques de décision (épargne fin de mois, jours couverts)', () => {
+  // revenu 6,5 M, fixes 1,38 M à payer, 30 000 dépensés aujourd'hui (le 24), budget 30 000/jour
+  const h = budgetHealth(6500000, [{ date: '2026-12-24', amount: 30000 }], '2026-12', '2026-12-24',
+    { fixed: [{ amount: 1380000, paid: false }], dailyBudget: 30000, firstDay: 24 });
+  assert.equal(h.left, 5090000);
+  assert.equal(h.endSaving, 5090000 - 30000 * 7); // 7 jours restants après aujourd'hui
+  assert.equal(h.daysCovered, 169);
+  assert.equal(h.paceGap, 0);
+});

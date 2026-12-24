@@ -85,29 +85,39 @@ export function vehicleStatus(v, payments, today, maint = [], loans = [], promos
 // Budget du mois.
 // - fixed : dépenses fixes du mois [{ amount, paid }] ; payées, elles sont aussi dans expenses (avec fixed_id).
 // - dailyBudget : budget du jour choisi (sinon : (revenu − fixes) ÷ jours du mois).
+// - firstDay : jour du « nouveau départ » dans ce mois (moyenne et budget du jour comptés à partir de ce jour).
 // « Reste » = revenu − dépensé − fixes pas encore payées. Moyenne, projection et budget du jour portent sur les
 // dépenses courantes (hors fixes), les fixes sont ajoutées une fois à la projection.
-export function budgetHealth(income, expenses, month, today, { fixed = [], dailyBudget: chosen = 0, invest = 0 } = {}) {
+export function budgetHealth(income, expenses, month, today, { fixed = [], dailyBudget: chosen = 0, invest = 0, firstDay = 1 } = {}) {
   const [y, m] = month.split('-').map(Number);
   const dim = new Date(y, m, 0).getDate();
   const current = today.startsWith(month);
   const elapsed = current ? Number(today.slice(8, 10)) : dim;
+  const span = dim - firstDay + 1, counted = Math.max(0, elapsed - firstDay + 1); // jours suivis dans le mois
   const spent = sum(expenses);
   const variable = expenses.filter((e) => !e.fixed_id);
   const varSpent = sum(variable);
   const fixedTotal = sum(fixed), fixedPaid = sum(fixed.filter((f) => f.paid)), fixedUnpaid = fixedTotal - fixedPaid;
-  const avgDaily = elapsed ? varSpent / elapsed : 0;
+  const avgDaily = counted ? varSpent / counted : 0;
   // invest : achats de marchandise du mois (commerce), comptés une fois comme les fixes
-  const projected = (current ? Math.round(fixedTotal + avgDaily * dim) : spent + fixedUnpaid) + invest;
-  const dailyBudget = chosen > 0 ? chosen : Math.max(0, (income - fixedTotal) / dim);
+  const projected = (current ? Math.round(fixedTotal + avgDaily * span) : spent + fixedUnpaid) + invest;
+  const dailyBudget = chosen > 0 ? chosen : Math.max(0, (income - fixedTotal) / span);
   const todaySpent = sum(variable.filter((e) => e.date === today));
   const remainingDays = dim - elapsed;
   const left = income - spent - fixedUnpaid - invest;
   let level = 'ok';
   if (left < 0 || projected > income) level = 'lourd';
   else if (projected > income * 0.8) level = 'attention';
+  const db = Math.round(dailyBudget);
   return {
-    income, spent, left, projected, level, dim, elapsed, fixedTotal, fixedPaid, fixedUnpaid, invest,
+    income, spent, left, projected, level, dim, elapsed, fixedTotal, fixedPaid, fixedUnpaid, invest, varSpent,
+    remainingDays: current ? remainingDays : 0,
+    // épargne à la fin du mois si le budget du jour est respecté chaque jour restant (aujourd'hui : ce qui reste du budget)
+    endSaving: current ? left - Math.max(0, db - todaySpent) - db * remainingDays : left,
+    // nombre de jours que le « reste » couvre au rythme du budget du jour (au-delà de la fin du mois si le salaire doit durer)
+    daysCovered: db > 0 ? Math.floor(Math.max(0, left) / db) : null,
+    // dépenses courantes comparées au budget prévu depuis le début du suivi (> 0 = en avance sur le budget)
+    paceGap: db * counted - varSpent,
     avgDaily: Math.round(avgDaily),
     dailyBudget: Math.round(dailyBudget), dailyBudgetChosen: chosen > 0,
     // ce qu'on peut encore dépenser par jour jusqu'à la fin du mois (fixes à payer déjà réservées)

@@ -107,7 +107,7 @@ function ask(title, text = '', ok = 'Supprimer', danger = true, ic = danger ? 'x
   });
 }
 const closeSheet = () => ($('#sheet').hidden = true);
-const field = (label, name, attrs = '') => `<label>${label}</label><input name="${name}" ${attrs}>`;
+const field = (label, name, attrs = '') => `<div class="fld"><label>${label}</label><input name="${name}" ${attrs}></div>`;
 const numField = (label, name, attrs = '') => field(label, name, `type="number" inputmode="numeric" ${attrs}`);
 const kpi = (label, value, cls = '') => `<div class="kpi"><small>${label}</small><b class="${cls}">${value}</b></div>`;
 const hero = (label, amount, cls = '') => `<div class="hero"><span class="eyebrow">${label}</span><b class="${cls}">${fmt(amount)}<sup>${CUR}</sup></b>`;
@@ -184,12 +184,42 @@ function ticks(spent, income, elapsed, dim, cls) {
   return `<div class="ticks">${Array.from({ length: N }, (_, i) => `<i class="${i < on ? 'on ' + cls : i === mark ? 'mark' : ''}"></i>`).join('')}</div>`;
 }
 
+// Budget du jour : atteint (= 0 restant) ou dépassé
+const dayTag = (spent, budget) => !budget || spent < budget ? '' : spent === budget ? '<span class="badge warn">Budget atteint</span>' : `<span class="badge bad">Dépassé de ${money(spent - budget)}</span>`;
+// Chiffres qui aident à décider, chacun avec une ligne qui dit d'où il vient
+const mkpi = (label, value, sub = '', cls = '') => `<div class="kpi"><small>${label}</small><b class="${cls}">${value}</b>${sub ? `<span class="sub">${sub}</span>` : ''}</div>`;
+const plusDays = (d, n) => { const x = new Date(d + 'T00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('sv-SE'); };
+const decisionKpis = (h, d) => [
+  mkpi('Revenu', money(h.income), d.since ? `depuis le ${fdate(d.since)}` : 'ce mois'),
+  mkpi('Fixes à payer', money(h.fixedUnpaid), `payé ${money(h.fixedPaid)} sur ${money(h.fixedTotal)}`, h.fixedUnpaid ? 'warn' : 'good'),
+  mkpi('Dépenses courantes', money(h.varSpent), h.dailyBudget ? (h.paceGap === 0 ? 'pile dans le budget prévu' : h.paceGap > 0 ? `${money(h.paceGap)} sous le budget prévu` : `${money(-h.paceGap)} au-dessus du budget prévu`) : '', h.paceGap < 0 ? 'bad' : ''),
+  todayLeftKpi(h),
+  mkpi('Épargne fin de mois', money(h.endSaving), h.remainingDays || h.dailyBudget ? `si ${money(h.dailyBudget)} / jour jusqu’au ${h.dim}` : 'à la fin du mois', h.endSaving < 0 ? 'bad' : 'good'),
+  h.daysCovered != null ? mkpi('Votre argent tient', `${fmt(h.daysCovered)} jours`, `jusqu’au ${fdate(plusDays(today(), h.daysCovered))} à ${money(h.dailyBudget)} / jour`, 'acc-t') : mkpi('Votre argent tient', '—', 'choisissez un budget du jour'),
+].join('');
+// Épargne d'un mois normal si la situation reste la même : revenus mensuels + taxis attendus − fixes − budget du jour × 30
+const savingPlan = (d) => {
+  const h = d.health, monthly = d.sources.filter((x) => !x.once).reduce((t, x) => t + x.amount, 0);
+  const taxis = Math.round((d.fleet.weekly * 52) / 12), daily = h.dailyBudget * 30, save = monthly + taxis - h.fixedTotal - daily;
+  const line = (l, v, sub = '', cls = '') => `<div class="row"><div class="grow">${l}${sub ? `<small>${sub}</small>` : ''}</div><span class="num ${cls}">${v}</span></div>`;
+  return `<div class="plan"><div class="plan-head"><div><h2>Épargne par mois</h2><small class="mute">si votre situation reste comme aujourd’hui</small></div>
+      <b class="${save < 0 ? 'bad' : 'good'}">${money(save)}</b></div>
+    ${line('Revenus mensuels', '+' + money(monthly), d.sources.filter((x) => !x.once).map((x) => esc(x.source)).join(', ') || 'aucun revenu mensuel', 'good')}
+    ${line('Taxis attendus', '+' + money(taxis), `${money(d.fleet.weekly)} / semaine × 52 ÷ 12`, 'good')}
+    ${line('Dépenses fixes', '−' + money(h.fixedTotal), '', 'bad')}
+    ${line('Dépenses du jour', '−' + money(daily), `${money(h.dailyBudget)} / jour × 30`, 'bad')}
+    <div class="plan-foot"><span>Fin de ce mois</span><b class="${h.endSaving < 0 ? 'bad' : ''}">${money(h.endSaving)}</b><span>Sur un an</span><b class="${save < 0 ? 'bad' : ''}">${money(save * 12)}</b></div>
+    <small class="mute">${monthly + taxis > 0 ? `Vous gardez ${Math.round((save / (monthly + taxis)) * 100)} % de ce qui entre chaque mois.` : ''} Ventes du commerce et rentrées ponctuelles non comptées.</small></div>`;
+};
+const todayLeftKpi = (h) => { const sub = `dépensé ${money(h.todaySpent)} sur ${money(h.dailyBudget)}`; return h.dailyBudget && h.todaySpent >= h.dailyBudget
+  ? mkpi(h.todaySpent > h.dailyBudget ? 'Budget du jour dépassé' : 'Budget du jour atteint', h.todaySpent > h.dailyBudget ? '+' + money(h.todaySpent - h.dailyBudget) : money(0), sub, h.todaySpent > h.dailyBudget ? 'bad' : 'warn')
+  : mkpi('Reste aujourd’hui', money(h.dailyBudget - h.todaySpent), sub, 'good'); };
 // Toutes les petites dépenses du jour, additionnées automatiquement.
 const todayBlock = (d) => `<div class="today">
   <div class="today-head"><span>Aujourd’hui · ${d.todayItems.length} dépense${d.todayItems.length > 1 ? 's' : ''}</span><b class="num ${d.health.todayHeavy ? 'bad' : ''}">${money(d.health.todaySpent)}</b></div>
   ${d.todayItems.map((e) => `<div class="row sub"><div class="grow">${esc(e.note) || '—'}</div><span class="num">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
   ${(d.todayIncomes || []).map((i) => `<div class="row sub"><div class="grow">${esc(i.source)}<small>rentrée d’argent</small></div><span class="num good">+${money(i.amount)}</span><button class="del" data-inc="${i.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
-  ${d.health.dailyBudget ? `<small class="mute tap" data-budget>Budget du jour ${money(d.health.dailyBudget)} · ${d.health.todaySpent > d.health.dailyBudget ? `dépassé de ${money(d.health.todaySpent - d.health.dailyBudget)}` : `reste ${money(d.health.dailyBudget - d.health.todaySpent)}`}</small>` : ''}
+  ${d.health.dailyBudget ? `<small class="mute tap" data-budget>Budget du jour ${money(d.health.dailyBudget)} · ${d.health.todaySpent >= d.health.dailyBudget ? '' : `reste ${money(d.health.dailyBudget - d.health.todaySpent)}`}</small>${dayTag(d.health.todaySpent, d.health.dailyBudget)}` : ''}
 </div>`;
 function wireToday(d) {
   const f = $('#quick');
@@ -223,15 +253,22 @@ const fixedList = (fixed) => fixed.map((f) => `<div class="row">
   <div class="grow tap" data-fe="${f.id}">${esc(f.label)}<small>${f.paid ? `payé le ${fdate(f.paid_date)}` : f.day ? `prévu le ${f.day}` : 'à payer ce mois'}</small></div>
   <span class="num ${f.paid ? 'mute' : ''}">${money(f.amount)}</span></div>`).join('');
 const fixedHead = (h) => `<small class="mute">Payé ${money(h.fixedPaid)} sur ${money(h.fixedTotal)}${h.fixedUnpaid ? ` · reste ${money(h.fixedUnpaid)} à payer (déjà réservé dans « Reste »)` : ' · tout est payé'}</small>`;
-function fixedForm(f = {}) {
+// done : après enregistrement (par défaut : fermer et redessiner)
+function fixedForm(f = {}, done = () => { closeSheet(); render(); }) {
   sheet(`<form><h1>${f.id ? 'Modifier' : 'Nouvelle dépense fixe'}</h1>
     ${field('Nom', 'label', `required value="${esc(f.label)}" placeholder="Loyer, électricité, internet…"`)}
     ${numField('Montant par mois', 'amount', `required min="1" value="${f.id ? f.amount : ''}"`)}
     ${numField('Jour du mois (facultatif)', 'day', `min="1" max="31" value="${f.day ?? ''}" placeholder="ex. 5"`)}
-    <small class="mute">Elle revient chaque mois. Il suffit de la cocher quand elle est payée.</small>
-    <button class="full">Enregistrer</button>${f.id ? '<button type="button" class="ghost full danger" id="delF">Retirer de la liste</button>' : ''}</form>`,
-  async (d) => { await api(f.id ? '/fixed/' + f.id : '/fixed', { method: f.id ? 'PUT' : 'POST', body: d }); closeSheet(); render(); });
-  $('#delF') && ($('#delF').onclick = safe(async () => { if (await ask('Retirer cette dépense fixe ?', 'Elle ne reviendra plus les mois suivants. Les paiements déjà faits restent dans les dépenses.', 'Retirer')) { await api('/fixed/' + f.id, { method: 'DELETE' }); closeSheet(); render(); } }));
+    <small class="mute">Elle revient chaque mois à partir de ${fmonth(state.month)}. Les mois d’avant ne changent pas. Il suffit de la cocher quand elle est payée.</small>
+    <button class="full">Enregistrer</button>${f.id ? `<button type="button" class="ghost full" id="simF">Payer en dépense simple en ${fmonth(state.month)}</button><button type="button" class="ghost full danger" id="delF">Retirer à partir de ${fmonth(state.month)}</button>` : ''}</form>`,
+  async (d) => { await api(f.id ? '/fixed/' + f.id : '/fixed', { method: f.id ? 'PUT' : 'POST', body: { ...d, month: state.month } }); done(); });
+  $('#delF') && ($('#delF').onclick = safe(async () => { if (await ask('Retirer cette dépense fixe ?', `Elle ne reviendra plus à partir de ${fmonth(state.month)}. Les mois d’avant et les paiements déjà faits ne changent pas.`, 'Retirer')) { await api(`/fixed/${f.id}?month=${state.month}`, { method: 'DELETE' }); done(); } }));
+  // cas particulier : ce mois-ci, payée comme une dépense courante (elle sort des fixes du mois)
+  $('#simF') && ($('#simF').onclick = () => sheet(`<form><h1>Dépense simple</h1>
+    ${numField('Montant', 'amount', `required min="1" value="${f.amount}"`)}${field('Description', 'note', `value="${esc(f.label)}"`)}
+    <small class="mute">« ${esc(f.label)} » ne compte plus comme dépense fixe en ${fmonth(state.month)} : elle passe dans les dépenses du jour. Supprimez cette dépense pour la remettre en fixe. Les autres mois ne changent pas.</small>
+    <button class="full">Enregistrer</button></form>`,
+  async (d) => { await api(`/fixed/${f.id}/simple`, { body: { ...d, month: state.month } }); toast('Passée en dépense simple ce mois'); done(); }));
 }
 // Clic sur une case ou une ligne de dépense fixe ; renvoie true si traité
 async function onFixed(e, fixed) {
@@ -240,12 +277,40 @@ async function onFixed(e, fixed) {
   if (r) { const f = fixed.find((x) => x.id == r.dataset.fe); fixedForm({ ...f, amount: f.amount }); return true; }
   return false;
 }
+const dailyFields = (h) => `${numField(`Budget du jour à partir de ${fmonth(state.month)}`, 'daily_budget', `min="0" value="${h.dailyBudgetChosen ? h.dailyBudget : ''}" placeholder="Automatique"`)}
+    <small class="mute">Vide = automatique : (revenu − dépenses fixes) ÷ jours du mois${h.dailyBudgetChosen ? '' : `, soit ${money(h.dailyBudget)} ce mois`}. Les mois d’avant gardent leur budget.</small>`;
 function budgetForm(h) {
-  sheet(`<form><h1>Budget du jour</h1>
-    ${numField('Montant par jour', 'daily_budget', `min="0" value="${h.dailyBudgetChosen ? h.dailyBudget : ''}" placeholder="Automatique"`)}
-    <small class="mute">Vide = automatique : (revenu − dépenses fixes) ÷ jours du mois${h.dailyBudgetChosen ? '' : `, soit ${money(h.dailyBudget)} ce mois`}. Les dépenses fixes ne comptent pas dans le budget du jour.</small>
-    <button class="full">Enregistrer</button></form>`,
-  async (d) => { await api('/settings', { method: 'PUT', body: d }); closeSheet(); toast('Budget du jour enregistré'); render(); });
+  sheet(`<form><h1>Budget du jour</h1>${dailyFields(h)}<button class="full">Enregistrer</button></form>`,
+  async (d) => { await api('/settings', { method: 'PUT', body: { ...d, month: state.month } }); closeSheet(); toast('Budget du jour enregistré'); render(); });
+}
+// Configuration du budget : budget du jour, dépenses fixes, nouveau départ (tout s'applique à partir du mois affiché)
+async function budgetConfig() {
+  const d = await api('/dashboard?month=' + state.month), h = d.health, done = () => { closeSheet(); render(); };
+  sheet(`<div class="vd"><div class="vd-l"><h1>Configuration</h1><small class="mute">Les changements s’appliquent à partir de ${fmonth(state.month)}. Les mois d’avant ne bougent pas.</small>
+      <form id="cfgDaily"><h2>Budget du jour</h2>${dailyFields(h)}<button class="full">Enregistrer le budget du jour</button></form>
+      <h2>Nouveau départ</h2>
+      <div class="row tap" data-restart><div class="grow">${d.since ? `Budget repris le ${fdate(d.since)}` : 'Repartir de zéro ce mois'}<small>ignorer les revenus et dépenses déjà saisis (taxis : historique gardé)</small></div><span class="mute">${icon('next')}</span></div>
+    </div><div class="vd-r">
+      <div class="sec-head"><div><h2>Dépenses fixes <span>${d.fixed.length}</span></h2><small class="mute">Touchez une ligne pour la modifier, la retirer ou la payer en dépense simple.</small></div>
+        <div class="sec-act"><button class="acc" id="cfgAddFix">${icon('plus')} Dépense fixe</button></div></div>
+      ${d.fixed.map((f) => `<div class="row tap" data-cfe="${f.id}"><div class="grow">${esc(f.label)}<small>${f.day ? `le ${f.day} du mois` : 'jour libre'}${f.paid ? ' · payée ce mois' : ''}</small></div><span class="num">${money(f.amount)}</span><span class="mute">${icon('next')}</span></div>`).join('') || empty('Aucune dépense fixe.')}
+      <div class="row"><div class="grow">Total par mois</div><b class="num">${money(h.fixedTotal)}</b></div>
+    </div></div>`);
+  $('#cfgDaily').onsubmit = safe(async (e) => { e.preventDefault(); await api('/settings', { method: 'PUT', body: { ...formData(e.target), month: state.month } }); toast('Budget du jour enregistré'); done(); });
+  $('#cfgAddFix').onclick = () => fixedForm({}, done);
+  $('.sheet-body').onclick = (e) => {
+    const r = e.target.closest('[data-cfe]'); if (r) return fixedForm(d.fixed.find((x) => x.id == r.dataset.cfe), done);
+    if (e.target.closest('[data-restart]')) restartForm(d.since);
+  };
+}
+// Nouveau départ : le budget du mois repart de cette date (taxis, entretiens et commerce gardent leur historique)
+function restartForm(since) {
+  sheet(`<form><h1>Nouveau départ</h1>
+    ${field('Commencer le budget le', 'date', `type="date" required max="${today()}" value="${since || today()}"`)}
+    <small class="mute">Dans ce mois, les revenus et dépenses d’avant cette date ne comptent plus (les revenus mensuels déjà saisis non plus : ajoutez le nouveau salaire). Les dépenses fixes repassent « à payer » : cochez-les quand vous les payez. Les mois précédents restent consultables. Taxis, vidanges et versements ne changent pas.</small>
+    <button class="full">Commencer</button>${since ? '<button type="button" class="ghost full danger" id="delStart">Annuler le nouveau départ</button>' : ''}</form>`,
+  async (d) => { await api('/budget-start', { method: 'PUT', body: d }); closeSheet(); toast('Nouveau départ enregistré'); render(); });
+  $('#delStart') && ($('#delStart').onclick = safe(async () => { if (await ask('Annuler le nouveau départ ?', 'Les anciens revenus et dépenses du mois seront de nouveau comptés.', 'Annuler le départ')) { await api('/budget-start', { method: 'PUT', body: { date: '', month: since.slice(0, 7) } }); closeSheet(); render(); } }));
 }
 
 const delToday = async (e) => {
@@ -258,13 +323,13 @@ const delToday = async (e) => {
 
 async function renderHome() {
   const d = await api('/dashboard?month=' + state.month);
-  const h = d.health, [lc, lt] = LEVEL[h.level], vc = h.level === 'ok' ? '' : lc;
+  const h = d.health, [lc, lt] = LEVEL[h.level];
   const pct = h.income ? Math.round((h.spent / h.income) * 100) : 100;
   const days = Array.from({ length: h.dim }, (_, i) => `${state.month}-${String(i + 1).padStart(2, '0')}`);
   const max = Math.max(1, h.dailyBudget * 1.15, ...days.map((x) => d.byDay[x] || 0));
   $('#app').innerHTML = `<div class="bar"><span class="eyebrow" style="flex:1">${fmonth(state.month)}</span>${monthPicker()}${themeBtn()}<button class="icon" id="out" aria-label="Déconnexion">${icon('out')}</button></div>
-    ${hero('Reste ce mois', h.left, h.left < 0 ? 'bad' : '')}
-      <span class="verdict ${lc}">${lt}</span>${h.canSpendPerDay != null ? `<span class="mute">${money(h.canSpendPerDay)} / jour possibles jusqu’à la fin du mois</span>` : ''}${h.fixedUnpaid ? `<span class="mute">dont ${money(h.fixedUnpaid)} de dépenses fixes encore à payer</span>` : ''}</div>
+    ${hero('Disponible', h.left, h.left < 0 ? 'bad' : '')}
+      <span class="verdict ${lc}">${lt}</span>${h.daysCovered != null ? `<span class="mute">tient ${fmt(h.daysCovered)} jours à ${money(h.dailyBudget)} / jour</span>` : ''}${h.fixedUnpaid ? `<span class="mute">dont ${money(h.fixedUnpaid)} de dépenses fixes encore à payer</span>` : ''}</div>
     <h2>Aujourd’hui</h2>
     <div class="seg"><button type="button" data-mode="exp" class="on">Dépense</button><button type="button" data-mode="inc">Rentrée d’argent</button></div>
     <form class="expq" id="quick" data-mode="exp">
@@ -277,11 +342,8 @@ async function renderHome() {
     ${ticks(h.spent, h.income, h.elapsed, h.dim, lc)}
     <div class="scale"><span>${pct}% du revenu dépensé</span><span>jour ${h.elapsed}/${h.dim}</span></div>
     <h2>Le mois</h2>
-    <div class="grid">
-      ${kpi('Revenu', money(h.income))}${kpi('Dépensé', money(h.spent), vc)}
-      ${kpi('Projection fin de mois', money(h.projected), vc)}${kpi('Épargne', h.savingRate + ' %', h.savingRate < 0 ? 'bad' : '')}
-      ${kpi('Moyenne / jour', money(h.avgDaily))}${kpi('Aujourd’hui', money(h.todaySpent), h.todayHeavy ? 'bad' : '')}
-    </div>
+    <div class="grid">${decisionKpis(h, d)}</div>
+    ${savingPlan(d)}
     ${d.advice.length ? `<h2>À retenir <span>${d.advice.length}</span></h2>${d.advice.map((a) => `<div class="alert ${a.t}">${esc(a.m)}</div>`).join('')}` : ''}
     <h2>Dépenses par jour</h2>
     <div class="chart">${days.map((x) => `<i title="${fdate(x)} : ${money(d.byDay[x])}" class="${(d.byDay[x] || 0) > h.dailyBudget ? 'over' : ''} ${x === today() ? 'today' : ''}" style="height:${((d.byDay[x] || 0) / max) * 100}%"></i>`).join('')}
@@ -299,7 +361,7 @@ async function renderHome() {
 
 async function renderHomeDesk() {
   const [d, vs] = await Promise.all([api('/dashboard?month=' + state.month), api('/vehicles')]);
-  const h = d.health, [lc, lt] = LEVEL[h.level], vc = h.level === 'ok' ? '' : lc;
+  const h = d.health, [lc, lt] = LEVEL[h.level];
   const pct = h.income ? Math.round((h.spent / h.income) * 100) : 100;
   const days = Array.from({ length: h.dim }, (_, i) => `${state.month}-${String(i + 1).padStart(2, '0')}`);
   const max = Math.max(1, h.dailyBudget * 1.15, ...days.map((x) => d.byDay[x] || 0));
@@ -307,11 +369,10 @@ async function renderHomeDesk() {
       <form class="quick" id="quick"><input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" required><input name="note" placeholder="Description"><button aria-label="Ajouter">${icon('plus')}</button></form>
       ${monthPicker()}</header>
     <div class="strip">
-      <div class="kpi big"><small>Reste ce mois</small><b class="${h.left < 0 ? 'bad' : ''}">${money(h.left)}</b><span class="verdict ${lc}">${lt}</span></div>
-      ${kpi('Revenu', money(h.income))}${kpi(`Dépensé · ${pct}%`, money(h.spent), vc)}${kpi('Projection fin de mois', money(h.projected), vc)}
-      ${kpi('Moyenne / jour', money(h.avgDaily))}${kpi(h.canSpendPerDay != null ? 'Peut dépenser / jour' : 'Budget / jour', money(h.canSpendPerDay ?? h.dailyBudget), 'acc-t')}
+      <div class="kpi big"><small>Disponible</small><b class="${h.left < 0 ? 'bad' : ''}">${money(h.left)}</b><span class="sub">revenu − dépensé − fixes à payer</span><span class="verdict ${lc}">${lt}</span></div>
+      ${decisionKpis(h, d)}
     </div>
-    <div class="dgrid">
+    <div class="dgrid"><div class="dcol">
       <section class="panel"><h2>Dépenses par jour <span>${money(h.spent)}</span></h2>
         <div class="chart">${days.map((x) => `<i title="${fdate(x)} : ${money(d.byDay[x])}" class="${(d.byDay[x] || 0) > h.dailyBudget ? 'over' : ''} ${x === today() ? 'today' : ''}" style="height:${((d.byDay[x] || 0) / max) * 100}%"></i>`).join('')}
           <div class="limit" style="bottom:${(h.dailyBudget / max) * 100}%"><span>budget ${fmt(h.dailyBudget)}/j</span></div></div>
@@ -319,11 +380,14 @@ async function renderHomeDesk() {
         ${ticks(h.spent, h.income, h.elapsed, h.dim, lc)}
         <div class="scale"><span>${pct}% du revenu dépensé</span><span>repère orange = rythme normal à cette date</span></div>
       </section>
-      <aside class="panel">${todayBlock(d)}${d.fixed.length ? `<h2>Dépenses fixes <span>${d.fixed.filter((f) => !f.paid).length} à payer</span></h2>${fixedHead(h)}${fixedList(d.fixed)}` : ''}<h2>À retenir <span>${d.advice.length}</span></h2>
-        ${d.advice.map((a) => `<div class="alert ${a.t}">${esc(a.m)}</div>`).join('') || empty('Rien à signaler.')}
-        <h2>Ce mois</h2>
-        <div class="grid">${kpi('Épargne', h.savingRate + ' %', h.savingRate < 0 ? 'bad' : '')}${kpi('Aujourd’hui', money(h.todaySpent), h.todayHeavy ? 'bad' : '')}
+      <section class="panel"><h2>Ce mois</h2>
+        <div class="grid g4">${kpi('Épargne', h.savingRate + ' %', h.savingRate < 0 ? 'bad' : '')}${kpi('Aujourd’hui', money(h.todaySpent), h.todayHeavy ? 'bad' : '')}
           ${kpi('Taxis encaissé', money(d.taxiIncome))}${kpi('Retards taxis', money(d.fleet.arrears), d.fleet.arrears ? 'bad' : 'good')}</div>
+        ${savingPlan(d)}
+        <h2 style="margin-top:20px">À retenir <span>${d.advice.length}</span></h2>
+        <div class="alerts">${d.advice.map((a) => `<div class="alert ${a.t}">${esc(a.m)}</div>`).join('') || empty('Rien à signaler.')}</div>
+      </section></div>
+      <aside class="panel">${todayBlock(d)}${d.fixed.length ? `<h2>Dépenses fixes <span>${d.fixed.filter((f) => !f.paid).length} à payer</span></h2>${fixedHead(h)}${fixedList(d.fixed)}` : ''}
       </aside>
     </div>
     <section class="panel"><h2>Flotte <span>${d.fleet.count} véhicules · ${money(d.fleet.weekly)} attendus / sem.</span></h2>${taxiTable(vs)}</section>`;
@@ -341,14 +405,16 @@ async function renderBudget() {
   const byDay = {};
   for (const e of cur) (byDay[e.date] ||= []).push(e);
   const incRow = (i) => `<div class="row"><div class="grow">${esc(i.source)}${i.once ? `<small>${fdate(i.date)}</small>` : ''}</div><span class="num good">+${money(i.amount)}</span><button class="del" data-inc="${i.id}" aria-label="Supprimer">${icon('x')}</button></div>`;
-  const body = {
+  const bodies = {
     inc: `<div class="sec-head"><div><h2>Revenus du mois</h2><small class="mute">Tout ce qui entre ce mois : sources mensuelles, rentrées ponctuelles et versements des taxis.</small></div>
-        <div class="sec-act"><button class="ghost" id="addOnce">${icon('plus')} Rentrée ponctuelle</button><button class="acc" id="addInc">${icon('plus')} Revenu mensuel</button></div></div>
+        <div class="sec-act">${d.since || state.month === today().slice(0, 7) ? `<button class="ghost" data-restart>${icon('next')} Nouveau départ</button>` : ''}<button class="ghost" id="addOnce">${icon('plus')} Rentrée ponctuelle</button><button class="acc" id="addInc">${icon('plus')} Revenu mensuel</button></div></div>
       <h3>Chaque mois <span>${money(monthly.reduce((t, x) => t + x.amount, 0))}</span></h3>
       ${monthly.map(incRow).join('') || empty('Salaire, loyer perçu… Ajoutez-les ou reprenez ceux du mois précédent.')}
       ${monthly.length ? '' : '<button class="ghost" id="copyInc">Reprendre le mois précédent</button>'}
       <h3>Rentrées ponctuelles <span>${money(once.reduce((t, x) => t + x.amount, 0))}</span></h3>
       ${once.map(incRow).join('') || empty('Vente, prime, petit travail… comptés une seule fois.')}
+      ${d.since ? `<h3>Nouveau départ</h3>
+      <div class="row tap" data-restart><div class="grow">${d.since ? `Budget repris le ${fdate(d.since)}` : 'Repartir de zéro ce mois'}<small>${d.since ? 'revenus et dépenses d’avant ignorés · touchez pour changer' : 'ignorer les revenus et dépenses déjà saisis (taxis : historique gardé)'}</small></div><span class="mute">${icon('next')}</span></div>` : ''}
       <h3>Taxis <span>${money(d.taxiIncome)}</span></h3>
       <div class="row"><div class="grow">Versements reçus ce mois<small>ajoutés automatiquement depuis l’onglet Taxis</small></div><span class="num good">+${money(d.taxiIncome)}</span></div>
       ${d.salesIncome || d.health.invest ? `<h3>Commerce <span>${money(d.salesIncome - d.health.invest)}</span></h3>
@@ -360,18 +426,19 @@ async function renderBudget() {
     exp: `<div class="sec-head"><div><h2>Dépenses du jour</h2><small class="mute">Les petites dépenses courantes, regroupées par jour (hors dépenses fixes).</small></div>
         <div class="sec-act"><button class="acc" id="addExp">${icon('plus')} Dépense</button></div></div>
       <div class="row tap" data-budget><div class="grow">Budget du jour<small>${h.dailyBudgetChosen ? 'montant choisi · touchez pour changer' : 'automatique : (revenu − fixes) ÷ jours du mois · touchez pour choisir'}</small></div><span class="num">${money(h.dailyBudget)}</span><span class="mute">${icon('next')}</span></div>
-      ${Object.entries(byDay).map(([day, list]) => `<h3>${fdate(day)} <span class="${list.reduce((t, x) => t + x.amount, 0) > h.dailyBudget ? 'bad' : ''}">${money(list.reduce((t, x) => t + x.amount, 0))}</span></h3>
-        ${list.map((e) => `<div class="row"><div class="grow">${esc(e.note) || '—'}</div><span class="num">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}`).join('') || empty('Aucune dépense ce mois.')}`,
-  }[tab];
-  $('#app').innerHTML = `${topBar('Budget', monthPicker())}
+      ${Object.entries(byDay).map(([day, list]) => { const t = list.reduce((s, x) => s + x.amount, 0); return `<h3>${fdate(day)} ${dayTag(t, h.dailyBudget)}<span class="${t > h.dailyBudget ? 'bad' : t === h.dailyBudget ? 'warn' : ''}">${money(t)}</span></h3>
+        ${list.map((e) => `<div class="row"><div class="grow">${esc(e.note) || '—'}${e.skip_fixed ? '<small>à la place de la dépense fixe · supprimer pour la remettre</small>' : ''}</div><span class="num">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}`; }).join('') || empty('Aucune dépense ce mois.')}`,
+  };
+  $('#app').innerHTML = `${topBar('Budget', `<button class="ghost" id="cfg">${icon('edit')} Configuration</button>${monthPicker()}`)}
     <div class="sum">
       <div class="sum-c"><span class="sum-i good">${icon('download')}</span><small>Revenu du mois</small><b>${money(h.income)}</b></div>
       <div class="sum-c"><span class="sum-i warn">${icon('check')}</span><small>Dépenses fixes</small><b>${money(h.fixedTotal)}</b><em>${h.fixedUnpaid ? `${money(h.fixedUnpaid)} à payer` : 'tout payé'}</em></div>
       <div class="sum-c"><span class="sum-i acc">${icon('budget')}</span><small>Dépenses courantes</small><b>${money(curTotal)}</b><em>${money(h.dailyBudget)} / jour prévu</em></div>
-      <div class="sum-c main"><span class="sum-i">${icon('home')}</span><small>Reste</small><b class="${h.left < 0 ? 'bad' : ''}">${money(h.left)}</b><em>${h.canSpendPerDay != null ? `${money(h.canSpendPerDay)} / jour possibles` : ''}</em></div>
+      <div class="sum-c main"><span class="sum-i">${icon('home')}</span><small>Disponible</small><b class="${h.left < 0 ? 'bad' : ''}">${money(h.left)}</b><em>${h.daysCovered != null ? `tient ${fmt(h.daysCovered)} jours à ${money(h.dailyBudget)} / jour` : 'après fixes à payer'}</em></div>
     </div>
-    <div class="seg big">${BTABS.map(([k, l]) => `<button type="button" data-bt="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <section class="bsec">${body}</section>`;
+    ${isDesk() ? `<div class="bgrid">${BTABS.map(([k]) => `<section class="bsec b-${k}">${bodies[k]}</section>`).join('')}</div>` // grand écran : les 3 sections côte à côte
+    : `<div class="seg big">${BTABS.map(([k, l]) => `<button type="button" data-bt="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <section class="bsec">${bodies[tab]}</section>`}`;
   const on = (id, fn) => $(id) && ($(id).onclick = fn);
   on('#addInc', () => sheet(`<form><h1>Revenu mensuel</h1>${field('Source', 'source', 'required placeholder="Salaire, loyer perçu…"')}${numField('Montant par mois', 'amount', 'required min="1"')}<small class="mute">Repris chaque mois avec « Reprendre le mois précédent ».</small><button class="full">Ajouter</button></form>`,
     async (x) => { await api('/incomes', { body: { ...x, month: state.month } }); closeSheet(); render(); }));
@@ -380,11 +447,13 @@ async function renderBudget() {
     async (x) => { await api('/incomes', { body: { ...x, once: 1 } }); closeSheet(); render(); }));
   on('#copyInc', safe(async () => { const r = await api('/incomes/copy', { body: { from: prevMonth(state.month), to: state.month } }); toast(`${r.copied} source(s) reprise(s)`); render(); }));
   on('#addFix', () => fixedForm());
+  on('#cfg', safe(budgetConfig));
   on('#addExp', () => sheet(`<form><h1>Dépense</h1>${numField('Montant', 'amount', 'required min="1"')}${field('Description', 'note', 'placeholder="Café, taxi-be, repas…"')}${field('Date', 'date', `type="date" value="${today()}" required`)}<button class="full">Ajouter</button></form>`,
     async (x) => { await api('/expenses', { body: x }); closeSheet(); render(); }));
   $('#app').onclick = safe(async (e) => {
     const t = e.target.closest('[data-bt]'); if (t) { state.btab = t.dataset.bt; return render(); }
     if (e.target.closest('[data-budget]')) return budgetForm(h);
+    if (e.target.closest('[data-restart]')) return restartForm(d.since);
     if (await onFixed(e, d.fixed)) return;
     const b = e.target.closest('[data-inc],[data-exp]');
     if (!b || !(await ask('Supprimer cette ligne ?', 'Le montant sera retiré du budget.'))) return;
@@ -446,9 +515,9 @@ async function vehicleForm(v = { type: 'moto', start_date: today() }) {
   const drivers = await api('/drivers');
   const moto = v.type === 'moto';
   sheet(`<form><h1>${v.id ? 'Modifier' : 'Nouveau taxi'}</h1>
-    ${v.id ? '' : `<label>Type</label><select name="type" id="vt"><option value="moto">Moto</option><option value="velo">Vélo</option></select>`}
+    ${v.id ? '' : `<div class="fld"><label>Type</label><select name="type" id="vt"><option value="moto">Moto</option><option value="velo">Vélo</option></select></div>`}
     ${field('Nom', 'name', `required value="${esc(v.name)}" placeholder="Moto 1"`)}
-    <label>Conducteur</label><select name="driver_id"><option value="">— Aucun —</option>${drivers.map((d) => `<option value="${d.id}" ${d.id === v.driver_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>
+    <div class="fld"><label>Conducteur</label><select name="driver_id"><option value="">— Aucun —</option>${drivers.map((d) => `<option value="${d.id}" ${d.id === v.driver_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
     <div class="grid" style="border:0"><div>${numField('Versement / semaine', 'weekly_amount', `required value="${v.weekly_amount ?? ''}"`)}</div>
       <div>${field('Début du contrat', 'start_date', `type="date" required value="${v.start_date}"`)}</div></div>
     <div id="motoF" ${moto ? '' : 'hidden'}>
@@ -522,15 +591,15 @@ async function promosSheet() {
 function maintForm(v, kind, onDone) {
   const moto = v.type === 'moto';
   sheet(`<form><h1>${kind === 'vidange' ? 'Vidange faite' : 'Pièce / réparation'}</h1>
-    ${kind === 'vidange' ? '<input type="hidden" name="kind" value="vidange">' : `<label>Type</label><select name="kind"><option value="piece">Pièce changée</option><option value="reparation">Réparation</option></select>
+    ${kind === 'vidange' ? '<input type="hidden" name="kind" value="vidange">' : `<div class="fld"><label>Type</label><select name="kind"><option value="piece">Pièce changée</option><option value="reparation">Réparation</option></select></div>
     ${field('Quoi ?', 'label', 'required placeholder="Chaîne, plaquettes, pneu…"')}`}
     ${moto ? numField(kind === 'vidange' ? 'Km du compteur' : 'Km du compteur (facultatif)', 'km', `${kind === 'vidange' ? 'required' : ''} value="${v.current_km || ''}"`) : ''}
     ${numField('Coût', 'cost', 'placeholder="0"')}
-    <label>Partage du coût</label><select name="owner_share">${SHARE.map(([k, l]) => `<option value="${k}" ${k === (kind === 'vidange' ? 50 : 100) ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <label>Qui a payé le garage ?</label><select name="paid_by">
+    <div class="fld"><label>Partage du coût</label><select name="owner_share">${SHARE.map(([k, l]) => `<option value="${k}" ${k === (kind === 'vidange' ? 50 : 100) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="fld"><label>Qui a payé le garage ?</label><select name="paid_by">
       <option value="driver">Le conducteur a tout payé (je lui déduis ma part)</option>
       <option value="owner">J’ai tout payé (il me rembourse sa part)</option>
-      <option value="each">Chacun a payé sa part directement</option></select>
+      <option value="each">Chacun a payé sa part directement</option></select></div>
     ${field('Date', 'date', `type="date" value="${today()}"`)}
     <p class="alert" id="mx" hidden></p>
     <button class="full">Enregistrer</button></form>`,
@@ -549,11 +618,13 @@ function maintForm(v, kind, onDone) {
 
 function vehicleDetail(v) {
   const s = v.status, o = s.oil;
-  sheet(`<div class="bar"><div class="taxi" style="border:0;padding:0;flex:1;cursor:default"><div class="ic">${thumb(v.photo, icon(v.type))}</div><div><h1>${esc(v.name)}${plate(v)}</h1><small class="mute">${v.driver_photo ? `<img class="ph mini" src="${esc(v.driver_photo)}" alt="">` : ''}${esc(v.driver_name || 'Sans conducteur')}${v.model ? ' · ' + esc(v.model) : ''}</small></div></div><button class="ghost" id="edit">Modifier</button></div>
+  sheet(`<div class="vd"><div class="vd-l"><div class="bar"><div class="taxi" style="border:0;padding:0;flex:1;cursor:default"><div class="ic">${thumb(v.photo, icon(v.type))}</div><div><h1>${esc(v.name)}${plate(v)}</h1><small class="mute">${v.driver_photo ? `<img class="ph mini" src="${esc(v.driver_photo)}" alt="">` : ''}${esc(v.driver_name || 'Sans conducteur')}${v.model ? ' · ' + esc(v.model) : ''}</small></div></div><button class="ghost" id="edit">Modifier</button></div>
     ${hero(s.balance < 0 ? 'Reste à payer cette semaine' : s.balance > 0 ? 'Avance' : 'Semaine réglée', Math.abs(s.balance), s.balance < 0 ? (s.arrears ? 'bad' : 'warn') : 'good')}
       <span class="mute">${weekLabel(s)} · ${money(v.weekly_amount)}/sem.${promoTag(s)}${s.lastPayment ? ` · dernier versement ${fdate(s.lastPayment)}` : ''}</span></div>
     <div class="grid grid3">${kpi(`Dû · ${s.weeks} sem.`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.arrears ? money(s.arrears) : '—', s.arrears ? 'bad' : '')}</div>${maintNote(s)}
     <form class="quick" id="pay" style="margin-top:12px"><input name="amount" type="number" inputmode="numeric" placeholder="Versement reçu" required><input name="date" type="date" value="${today()}"><button aria-label="Ajouter">${icon('plus')}</button></form>
+    <h2>Versements <span>${v.payments.length}</span></h2>${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div>${payStat(p)}<span class="num">${money(p.amount)}</span>${p.confirmed === 1 ? '' : `<button class="del" data-pe="${p.id}" aria-label="Modifier">${icon('edit')}</button>`}<button class="del" data-p="${p.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucun versement.')}
+    </div><div class="vd-r">
     ${o ? `<h2>Vidange ${o.due ? '<span class="warn">à faire</span>' : '<span class="good">OK</span>'}</h2>
       <div class="row">${icon('drop')}<div class="grow">${o.nextKm != null ? `Prochaine vidange à <b class="num">${fmt(o.nextKm)} km</b>` : 'Intervalle de vidange non défini'}<small>${o.kmLeft != null ? (o.kmLeft > 0 ? `encore ${fmt(o.kmLeft)} km` : `dépassée de ${fmt(-o.kmLeft)} km`) + ' · ' : ''}compteur ${fmt(v.current_km)} km · tous les ${fmt(v.oil_interval_km)} km</small></div><button class="ghost" id="km">Km</button></div>${oilDate(v, o)}
 ` : ''}
@@ -564,8 +635,7 @@ function vehicleDetail(v) {
     <h2>Emprunts / prêts <span>${v.loans.length}</span></h2>${loanSummary(s)}
     <div class="bar"><button class="ghost" data-lf="emprunt">J’ai emprunté</button><button class="ghost" data-lf="remboursement">J’ai remboursé</button><button class="ghost" data-lf="pret">Je prête</button></div>
     ${v.loans.map((l) => loanRow(l, true)).join('')}
-    <h2>Versements <span>${v.payments.length}</span></h2>${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}</div>${payStat(p)}<span class="num">${money(p.amount)}</span>${p.confirmed === 1 ? '' : `<button class="del" data-pe="${p.id}" aria-label="Modifier">${icon('edit')}</button>`}<button class="del" data-p="${p.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucun versement.')}
-    <button class="ghost danger" id="delV" style="margin-top:12px">Supprimer ce taxi</button>`);
+    <button class="ghost danger" id="delV" style="margin-top:12px">Supprimer ce taxi</button></div></div>`);
   const reload = async () => { const all = await api('/vehicles'); render(); vehicleDetail(all.find((x) => x.id === v.id)); };
   $('#edit').onclick = () => vehicleForm(v);
   $('#pay').onsubmit = safe(async (e) => { e.preventDefault(); await api(`/vehicles/${v.id}/payments`, { body: formData(e.target) }); toast('Versement enregistré'); reload(); });
@@ -622,6 +692,11 @@ async function renderCommerce() {
   const trs = [...new Set(c.items.map(transport))].sort();
   const list = c.items.filter((it) => (!f.q || it.title.toLowerCase().includes(f.q.toLowerCase())) && (!f.sale || saleState(it) === f.sale) && (!f.tr || transport(it) === f.tr));
   const count = (k) => c.items.filter((it) => saleState(it) === k).length;
+  const cards = (state.cview ??= localStorage.getItem('cview') || 'list') === 'cards';
+  const tags = (it, st) => `<span class="tags"><span class="badge ${SALE[st][1]}">${SALE[st][0]}${st === 'partiel' ? ` ${it.sold}/${it.qty}` : st === 'stock' && it.qty > 1 ? ` · ${it.qty}` : ''}</span><span class="badge ${trTone(transport(it))}">${esc(transport(it))}</span></span>`;
+  const img = (it) => it.photo_url ? `<img src="${esc(it.photo_url)}" alt="" loading="lazy">` : icon('bag');
+  const profit = (it) => it.sold ? `<b class="${it.profit < 0 ? 'bad' : 'good'}">${it.profit >= 0 ? '+' : ''}${money(it.profit)}</b><small>net · ${margin(it)} %</small>` : '<small class="mute">pas vendu</small>';
+  const price = (it) => `Coût ${money(it.unit)} / u${it.sold ? ` · vendu à ${money(avgPrice(it))} / u` : it.sale_price ? ` · prix conseillé ${money(it.sale_price)}` : ''}`;
   $('#app').innerHTML = `${topBar('Commerce', `${c.linked ? `<button class="ghost" id="sync">${icon('sync')} Mon Colis</button>` : ''}<button class="acc" id="addItem">${icon('plus')} Article</button>`)}
     ${c.syncError ? `<p class="alert bad">${esc(c.syncError)}</p>` : ''}
     <div class="sum">
@@ -634,13 +709,14 @@ async function renderCommerce() {
     <div class="filters"><input type="search" id="cq" placeholder="Rechercher un article" value="${esc(f.q)}" aria-label="Rechercher">
       <select id="ctr" aria-label="Statut de transport"><option value="">Tous les statuts</option>${trs.map((t) => `<option ${t === f.tr ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
     <section class="bsec">
-      <div class="sec-head"><div><h2>Articles <span>${list.length}</span></h2><small class="mute">Touchez un article pour noter une vente à son prix.</small></div></div>
-      ${list.map((it) => { const st = saleState(it); return `<div class="row tap item" data-it="${it.id}"><span class="pimg">${it.photo_url ? `<img src="${esc(it.photo_url)}" alt="" loading="lazy">` : icon('bag')}</span>
-        <div class="grow"><b class="t">${esc(it.title)}</b>
-          <span class="tags"><span class="badge ${SALE[st][1]}">${SALE[st][0]}${st === 'partiel' ? ` ${it.sold}/${it.qty}` : st === 'stock' && it.qty > 1 ? ` · ${it.qty}` : ''}</span><span class="badge ${trTone(transport(it))}">${esc(transport(it))}</span></span>
-          <small>Coût ${money(it.unit)} / u${it.sold ? ` · vendu à ${money(avgPrice(it))} / u` : it.sale_price ? ` · prix conseillé ${money(it.sale_price)}` : ''}</small></div>
-        <div class="pr">${it.sold ? `<b class="${it.profit < 0 ? 'bad' : 'good'}">${it.profit >= 0 ? '+' : ''}${money(it.profit)}</b><small>net · ${margin(it)} %</small>` : '<small class="mute">pas vendu</small>'}</div></div>`; }).join('')
-        || empty(c.items.length ? 'Aucun article pour ce filtre.' : c.linked ? 'Aucun article. Touchez « Mon Colis » pour importer vos achats.' : 'Aucun article. Ajoutez vos achats avec « + Article ».')}
+      <div class="sec-head"><div><h2>Articles <span>${list.length}</span></h2><small class="mute">Touchez un article pour noter une vente à son prix.</small></div>
+        <div class="seg view">${[['list', 'Liste'], ['cards', 'Cartes']].map(([k, l]) => `<button type="button" data-cv="${k}" class="${state.cview === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      ${!list.length ? '' : cards ? `<div class="cards">${list.map((it) => { const st = saleState(it); return `<div class="pcard tap" data-it="${it.id}"><span class="pc-img">${img(it)}</span>
+        <div class="pc-body"><b class="t">${esc(it.title)}</b>${tags(it, st)}<small class="mute">${price(it)}</small><div class="pr">${profit(it)}</div></div></div>`; }).join('')}</div>`
+        : list.map((it) => { const st = saleState(it); return `<div class="row tap item" data-it="${it.id}"><span class="pimg">${img(it)}</span>
+        <div class="grow"><b class="t">${esc(it.title)}</b>${tags(it, st)}<small>${price(it)}</small></div>
+        <div class="pr">${profit(it)}</div></div>`; }).join('')}
+        ${list.length ? '' : empty(c.items.length ? 'Aucun article pour ce filtre.' : c.linked ? 'Aucun article. Touchez « Mon Colis » pour importer vos achats.' : 'Aucun article. Ajoutez vos achats avec « + Article ».')}
     </section>
     <p class="mute" style="font-size:12px">Bénéfice net = prix de vente − coût de revient (article + fret + frais) des unités vendues. Dans le budget : achat = dépense du mois d’achat, vente = revenu du mois de la vente.</p>`;
   $('#sync') && ($('#sync').onclick = safe(async () => { toast('Synchronisation…'); const r = await api('/commerce/sync', { method: 'POST' }); toast(`${r.added} nouveau(x), ${r.updated} mis à jour`); render(); }));
@@ -654,22 +730,24 @@ async function renderCommerce() {
   $('#ctr').onchange = (e) => { f.tr = e.target.value; render(); };
   $('#app').onclick = (e) => {
     const sf = e.target.closest('[data-sf]'); if (sf) { f.sale = sf.dataset.sf; return render(); }
+    const cv = e.target.closest('[data-cv]'); if (cv) { state.cview = cv.dataset.cv; try { localStorage.setItem('cview', cv.dataset.cv); } catch { } return render(); }
     const r = e.target.closest('[data-it]'); if (r) itemSheet(c.items.find((x) => x.id == r.dataset.it));
   };
 }
 function itemSheet(it) {
   const unit = it.qty ? it.cost / it.qty : 0; // coût unitaire exact (it.unit est arrondi pour l'affichage)
   const price = it.sale_price || avgPrice(it) || it.unit;
-  sheet(`${it.photo_url ? `<img class="pbig" src="${esc(it.photo_url)}" alt="">` : ''}<h1>${esc(it.title)}</h1>
+  sheet(`<div class="vd"><div class="vd-l">${it.photo_url ? `<img class="pbig" src="${esc(it.photo_url)}" alt="">` : ''}<h1>${esc(it.title)}</h1>
     <small class="mute">Acheté le ${fdate(it.bought_at)} · ${esc(transport(it))}${(it.status || '').includes('fret à confirmer') ? ' · fret à confirmer' : ''}</small>
     <div class="grid grid3" style="margin-top:12px">${kpi('Vendus', `${it.sold} / ${it.qty}`)}${kpi('Coût / unité', money(it.unit))}${kpi('Vendu à / unité', it.sold ? money(avgPrice(it)) : '—')}</div>
     <div class="grid" style="margin-top:8px">${kpi('Encaissé', money(it.revenue))}${kpi(`Bénéfice net${it.sold ? ` · ${margin(it)} %` : ''}`, money(it.profit), it.profit < 0 ? 'bad' : 'good')}</div>
+    ${it.ext_id ? `<a class="ghost-link" href="https://app-mon-colis.vercel.app/app" target="_blank" rel="noopener">Voir le suivi dans Mon Colis ${icon('next')}</a>` : ''}
+    </div><div class="vd-r">
     ${it.left ? `<form id="sale"><h2>Nouvelle vente</h2><div class="grid" style="border:0"><div>${numField('Quantité', 'qty', `required min="1" max="${it.left}" value="1"`)}</div><div>${numField('Prix de vente / unité', 'price', `required min="0" value="${price}"`)}</div></div>
       ${field('Date', 'date', `type="date" required value="${today()}"`)}<p class="alert" id="sx"></p><button class="full">Enregistrer la vente</button></form>` : '<p class="alert good">Tout est vendu.</p>'}
     <h2>Ventes <span>${it.sales.length}</span></h2>
     ${it.sales.map((x) => { const p = Math.round(x.amount - unit * x.qty); return `<div class="row"><div class="grow">${x.qty} × ${money(Math.round(x.amount / x.qty))}<small>${fdate(x.date)} · bénéfice net <b class="${p < 0 ? 'bad' : 'good'}">${money(p)}</b></small></div><span class="num good">+${money(x.amount)}</span><button class="del" data-sd="${x.id}" aria-label="Supprimer">${icon('x')}</button></div>`; }).join('') || empty('Aucune vente.')}
-    ${it.ext_id ? `<a class="ghost-link" href="https://app-mon-colis.vercel.app/app" target="_blank" rel="noopener">Voir le suivi dans Mon Colis ${icon('next')}</a>` : ''}
-    <button class="ghost full danger" id="delIt">Retirer cet article</button>`);
+    <button class="ghost full danger" id="delIt">Retirer cet article</button></div></div>`);
   const f = $('#sale');
   if (f) {
     // aperçu en direct : total encaissé et bénéfice net de cette vente
