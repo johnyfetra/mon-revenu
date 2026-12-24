@@ -12,6 +12,7 @@ const prevMonth = (m) => { const [y, mo] = m.split('-').map(Number); const d = n
 // Icônes au trait, dessinées pour l'app (grille 24).
 // Icônes au trait arrondi (style iOS), 24×24
 const ICONS = {
+  trash: '<path d="M4.5 7h15M10 11v5.5M14 11v5.5M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2"/>',
   chat: '<path d="M5 18.5V6.5A2.5 2.5 0 017.5 4h9A2.5 2.5 0 0119 6.5v7a2.5 2.5 0 01-2.5 2.5H9l-4 3.5z"/><path d="M9 9h6M9 12.5h4"/>',
   bag: '<path d="M5 8h14l-1 11.5a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 016 19.5z"/><path d="M9 8V6.5a3 3 0 016 0V8"/>',
   sync: '<path d="M20 11a8 8 0 00-14.5-4.5L4 8M4 13a8 8 0 0014.5 4.5L20 16"/><path d="M4 4v4h4M20 20v-4h-4"/>',
@@ -92,11 +93,12 @@ function sheet(html, onSubmit) {
   $('input', s)?.focus();
 }
 // Popup de confirmation maison (remplace confirm() du navigateur). Résout true si on valide.
-function ask(title, text = '', ok = 'Supprimer', danger = true, ic = danger ? 'x' : 'out') {
+// detail : { label, amount } de la ligne concernée, affiché dans la popup (on voit ce qu'on supprime)
+function ask(title, text = '', ok = 'Supprimer', danger = true, ic = danger ? 'trash' : 'out', detail = null) {
   const d = $('#dialog');
   d.innerHTML = `<div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlg-t">
     <div class="dlg-ic ${danger ? 'bad' : ''}">${icon(ic)}</div>
-    <h3 id="dlg-t">${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}
+    <h3 id="dlg-t">${esc(title)}</h3>${detail ? `<div class="dlg-item"><span>${esc(detail.label || '—')}</span><b>${esc(detail.amount || '')}</b></div>` : ''}${text ? `<p>${esc(text)}</p>` : ''}
     <div class="dlg-act"><button class="ghost" data-a="0">Annuler</button><button class="${danger ? 'danger-btn' : 'acc'}" data-a="1">${esc(ok)}</button></div></div>`;
   d.hidden = false;
   $('[data-a="1"]', d).focus();
@@ -218,7 +220,7 @@ const todayLeftKpi = (h) => { const sub = `dépensé ${money(h.todaySpent)} sur 
 // Toutes les petites dépenses du jour, additionnées automatiquement.
 const todayBlock = (d) => `<div class="today">
   <div class="today-head"><span>Aujourd’hui · ${d.todayItems.filter((e) => !e.envelope).length} dépense${d.todayItems.filter((e) => !e.envelope).length > 1 ? 's' : ''}</span><b class="num ${d.health.todayHeavy ? 'bad' : ''}">${money(d.health.todaySpent)}</b></div>
-  ${d.todayItems.map((e) => `<div class="row sub"><div class="grow">${esc(e.note) || '—'}${e.envelope ? `<small>imputé sur « ${esc(e.envelope)} » · hors budget du jour</small>` : ''}</div><span class="num ${e.envelope ? 'mute' : ''}">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
+  ${d.todayItems.map((e) => `<div class="row sub tap" ${eeAttrs(e, today())}><div class="grow">${esc(e.note) || '—'}${e.envelope ? `<small>imputé sur « ${esc(e.envelope)} » · hors budget du jour</small>` : ''}</div><span class="num ${e.envelope ? 'mute' : ''}">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
   ${(d.todayIncomes || []).map((i) => `<div class="row sub"><div class="grow">${esc(i.source)}<small>rentrée d’argent</small></div><span class="num good">+${money(i.amount)}</span><button class="del" data-inc="${i.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
   ${d.health.dailyBudget ? `<small class="mute tap" data-budget>Budget du jour ${money(d.health.dailyBudget)} · ${d.health.todaySpent >= d.health.dailyBudget ? '' : `reste ${money(d.health.dailyBudget - d.health.todaySpent)}`}</small>${dayTag(d.health.todaySpent, d.health.dailyBudget)}` : ''}
 </div>`;
@@ -319,11 +321,24 @@ function restartForm(since) {
   $('#delStart') && ($('#delStart').onclick = safe(async () => { if (await ask('Annuler le nouveau départ ?', 'Les anciens revenus et dépenses du mois seront de nouveau comptés.', 'Annuler le départ')) { await api('/budget-start', { method: 'PUT', body: { date: '', month: since.slice(0, 7) } }); closeSheet(); render(); } }));
 }
 
+// Modifier / supprimer une dépense (montant, description, date) ; l'imputation carburant est recalculée par le serveur
+function expenseForm(x) {
+  sheet(`<form><h1>Modifier la dépense</h1>${numField('Montant', 'amount', `required min="1" value="${x.amount}"`)}${field('Description', 'note', `value="${esc(x.note)}" placeholder="Café, taxi-be, repas…"`)}${field('Date', 'date', `type="date" required value="${x.date}"`)}
+    ${x.fixed ? '<small class="mute">Paiement d’une dépense fixe : il reste rattaché à cette fixe.</small>' : '<small class="mute">Une description qui commence par le nom d’une dépense fixe hebdo (ex. « Carburant ») l’impute dessus, hors budget du jour.</small>'}
+    <button class="full">Enregistrer</button><button type="button" class="ghost full danger" id="delE">Supprimer la dépense</button></form>`,
+  async (d) => { const r = await api('/expenses/' + x.id, { method: 'PUT', body: d }); closeSheet(); toast(r.envelope ? `Modifiée · imputée sur « ${r.envelope} »` : 'Dépense modifiée'); render(); });
+  $('#delE').onclick = safe(async () => { if (await ask('Supprimer cette dépense ?', 'Les totaux seront recalculés.', 'Supprimer', true, 'trash', { label: x.note, amount: money(+x.amount) })) { await api('/expenses/' + x.id, { method: 'DELETE' }); closeSheet(); render(); } });
+}
+// attributs d'une ligne de dépense touchable (data-ee) : ouvre expenseForm
+const eeAttrs = (e, date = e.date) => `data-ee="${e.id}" data-amt="${e.amount}" data-note="${esc(e.note || '')}" data-date="${date}"${e.fixed_id && !e.envelope ? ' data-fixed="1"' : ''}`;
+const editExp = (e) => { const r = e.target.closest('[data-ee]'); if (!r) return false; const v = r.dataset; expenseForm({ id: v.ee, amount: v.amt, note: v.note, date: v.date, fixed: !!v.fixed }); return true; };
+
+const rowDetail = (el) => { const r = el.closest('.row'); return r ? { label: r.querySelector('.grow')?.childNodes[0]?.textContent?.trim(), amount: r.querySelector('.num')?.textContent?.trim() } : null; };
 const delToday = async (e) => {
   const b = e.target.closest('[data-exp],[data-inc]');
-  if (!b) return false;
-  if (b.dataset.inc) { if (await ask('Supprimer cette rentrée ?', 'Le revenu du mois sera recalculé.')) { await api('/incomes/' + b.dataset.inc, { method: 'DELETE' }); render(); } return true; }
-  if (await ask('Supprimer cette dépense ?', 'Le total du jour sera recalculé.')) { await api('/expenses/' + b.dataset.exp, { method: 'DELETE' }); render(); }
+  if (!b) return editExp(e);
+  if (b.dataset.inc) { if (await ask('Supprimer cette rentrée ?', 'Le revenu du mois sera recalculé.', 'Supprimer', true, 'trash', rowDetail(b))) { await api('/incomes/' + b.dataset.inc, { method: 'DELETE' }); render(); } return true; }
+  if (await ask('Supprimer cette dépense ?', 'Le total du jour sera recalculé.', 'Supprimer', true, 'trash', rowDetail(b))) { await api('/expenses/' + b.dataset.exp, { method: 'DELETE' }); render(); }
   return true;
 };
 
@@ -434,7 +449,7 @@ async function renderBudget() {
         <div class="sec-act"><button class="acc" id="addExp">${icon('plus')} Dépense</button></div></div>
       <div class="row tap" data-budget><div class="grow">Budget du jour<small>${h.dailyBudgetChosen ? 'montant choisi · touchez pour changer' : 'automatique : (revenu − fixes) ÷ jours du mois · touchez pour choisir'}</small></div><span class="num">${money(h.dailyBudget)}</span><span class="mute">${icon('next')}</span></div>
       ${Object.entries(byDay).map(([day, list]) => { const t = list.filter((x) => !x.fixed_id).reduce((s, x) => s + x.amount, 0); return `<h3>${fdate(day)} ${dayTag(t, h.dailyBudget)}<span class="${t > h.dailyBudget ? 'bad' : t === h.dailyBudget ? 'warn' : ''}">${money(t)}</span></h3>
-        ${list.map((e) => `<div class="row"><div class="grow">${esc(e.note) || '—'}${e.skip_fixed ? '<small>à la place de la dépense fixe · supprimer pour la remettre</small>' : ''}${e.fixed_id ? `<small>imputé sur « ${esc(envs[e.fixed_id])} » · dépense fixe, hors budget du jour</small>` : ''}</div><span class="num ${e.fixed_id ? 'mute' : ''}">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}`; }).join('') || empty('Aucune dépense ce mois.')}`,
+        ${list.map((e) => `<div class="row tap" ${eeAttrs({ ...e, envelope: !!envs[e.fixed_id] })}><div class="grow">${esc(e.note) || '—'}${e.skip_fixed ? '<small>à la place de la dépense fixe · supprimer pour la remettre</small>' : ''}${e.fixed_id ? `<small>imputé sur « ${esc(envs[e.fixed_id])} » · dépense fixe, hors budget du jour</small>` : ''}</div><span class="num ${e.fixed_id ? 'mute' : ''}">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}`; }).join('') || empty('Aucune dépense ce mois.')}`,
   };
   $('#app').innerHTML = `${topBar('Budget', `<button class="ghost" id="cfg">${icon('edit')} Configuration</button>${monthPicker()}`)}
     <div class="sum">
@@ -463,7 +478,8 @@ async function renderBudget() {
     if (e.target.closest('[data-restart]')) return restartForm(d.since);
     if (await onFixed(e, d.fixed)) return;
     const b = e.target.closest('[data-inc],[data-exp]');
-    if (!b || !(await ask('Supprimer cette ligne ?', 'Le montant sera retiré du budget.'))) return;
+    if (!b) return editExp(e);
+    if (!(await ask(b.dataset.inc ? 'Supprimer ce revenu ?' : 'Supprimer cette dépense ?', 'Le montant sera retiré du budget.', 'Supprimer', true, 'trash', rowDetail(b)))) return;
     await api(b.dataset.inc ? '/incomes/' + b.dataset.inc : '/expenses/' + b.dataset.exp, { method: 'DELETE' });
     render();
   });

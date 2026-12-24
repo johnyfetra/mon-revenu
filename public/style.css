@@ -871,3 +871,20 @@ pre.code { white-space: pre-wrap; word-break: break-all; font: 12px/1.45 var(--m
 /* enveloppe hebdo : petite barre de progression sous le nom */
 .bars.env { display: block; height: 4px; margin-top: 6px; max-width: 160px; border-radius: 9px; background: var(--fill, var(--rule)); overflow: hidden; }
 .bars.env i { display: block; height: 100%; background: var(--acc); border-radius: 9px; }
+
+/* ---------- Popup de confirmation : centrée, icône dans un cercle, ligne concernée, boutons égaux ---------- */
+body.desk .dlg { max-width: 380px; text-align: center; padding: 28px 24px 20px; border-radius: 18px; }
+body.desk .dlg-ic { width: 52px; height: 52px; margin: 0 auto 4px; border-radius: 50%; }
+body.desk .dlg-ic svg { width: 24px; height: 24px; }
+body.desk .dlg h3 { margin-top: 12px; font-size: 18px; font-weight: 700; }
+body.desk .dlg p { margin-top: 8px; color: var(--mute); }
+.dlg-item { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin: 14px 0 0; padding: 10px 14px; border-radius: 12px; background: var(--fill, var(--hover)); text-align: left; font-size: 14px; }
+.dlg-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.dlg-item b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+body:not(.desk) .dlg-item { margin: 12px 16px 0; }
+body.desk .dlg-act { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 22px; }
+body.desk .dlg-act button { min-height: 42px; border-radius: 10px; font-weight: 600; justify-content: center; }
+#dialog .dlg-act button.ghost { background: var(--fill); color: var(--ink); }
+/* plus fort que la règle « tout bouton plein = bleu » du bureau : supprimer est rouge */
+#dialog .dlg-act button.danger-btn { background: var(--bad); color: #fff; }
+body.desk .dlg-act button.danger-btn:hover { filter: brightness(1.08); }

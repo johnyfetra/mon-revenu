@@ -220,6 +220,17 @@ A.post('/expenses', async (req, res) => {
   const e = await one('INSERT INTO expenses (date,amount,note,fixed_id) VALUES (?,?,?,?) RETURNING *', date, amount, req.body.note || '', env?.id ?? null);
   res.json({ ...e, envelope: env?.label ?? null });
 });
+// Modifier une dépense : paiement d'une fixe mensuelle = reste rattaché à sa fixe ; sinon l'imputation sur une enveloppe
+// (carburant…) est recalculée d'après la nouvelle description.
+A.put('/expenses/:id', async (req, res) => {
+  const id = int(req.params.id), date = req.body.date, amount = int(req.body.amount), note = String(req.body.note ?? '').slice(0, 120);
+  if (!isDate(date) || !(amount > 0)) return bad(res, 'Date et montant requis');
+  const e = await one('SELECT e.*, f.per FROM expenses e LEFT JOIN fixed_expenses f ON f.id=e.fixed_id WHERE e.id=?', id);
+  if (!e) return bad(res, 'Dépense introuvable', 404);
+  const env = e.fixed_id && e.per !== 'week' ? null : await envelopeFor(note, date);
+  const fixedId = e.fixed_id && e.per !== 'week' ? e.fixed_id : env?.id ?? null;
+  res.json({ ...(await one('UPDATE expenses SET date=?, amount=?, note=?, fixed_id=? WHERE id=? RETURNING *', date, amount, note, fixedId, id)), envelope: env?.label ?? null });
+});
 A.delete('/expenses/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM expenses WHERE id=?', int(req.params.id))) }));
 
 A.get('/drivers', async (_, res) => res.json(await q("SELECT id,name,phone,photo FROM users WHERE role='driver' ORDER BY name")));
