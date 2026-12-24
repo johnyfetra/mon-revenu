@@ -61,3 +61,13 @@ cd android && ./gradlew assembleDebug
 ```
 
 Pour le Play Store : `./gradlew bundleRelease` avec une clé de signature.
+
+## Connecter Claude (MCP)
+
+`POST /api/mcp` est un serveur MCP (transport HTTP, JSON-RPC, lecture seule). Il donne à Claude les KPI, la configuration du budget, les taxis, le commerce et l'analyse du coach.
+
+1. Onglet **App** › « Connecter Claude » › **Générer une clé** (affichée une seule fois, seule son empreinte SHA-256 est gardée en base). « Révoquer » coupe l'accès.
+2. Claude Code : `claude mcp add --transport http mon-revenu https://mon-revenu.vercel.app/api/mcp --header "Authorization: Bearer <clé>"`.
+3. Claude Desktop : la config `mcp-remote` affichée à la création de la clé.
+
+Outils : `explain_kpis`, `get_overview`, `get_coach_analysis`, `get_budget_config`, `get_month_details`, `get_taxis`, `get_commerce`, `ask_coach`. Aucun ne modifie les données ; les téléphones et photos ne sont pas exposés.

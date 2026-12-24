@@ -816,7 +816,8 @@ async function renderCoach() {
 
 // Téléchargement de l'APK Android (pour moi et pour les conducteurs)
 const APK = new URL('MonRevenu.apk', location.origin + '/').href;
-function renderApp() {
+async function renderApp() {
+  const mk = await api('/mcp-key');
   $('#app').innerHTML = `${topBar('Application')}
     <section class="panel-ish">
       <div class="taxi" style="cursor:default;border:0"><div class="ic">${LOGO}</div><div><b>Mon Revenu pour Android</b><br><small class="mute">APK · environ 7 Mo · mises à jour automatiques</small></div></div>
@@ -830,7 +831,32 @@ function renderApp() {
         <li>Lancer « Mon Revenu », accepter les notifications, se connecter avec son numéro et son code.</li>
       </ol>
       <p class="mute" style="font-size:12px">Pas besoin de réinstaller : l’app télécharge ses mises à jour quand elle est en ligne et propose de redémarrer.</p>
+    </section>
+    <section class="panel-ish mcp-sec">
+      <div class="taxi" style="cursor:default;border:0"><div class="ic">${icon('chat')}</div><div><b>Connecter Claude (MCP)</b><br><small class="mute">Claude lit vos KPI, votre configuration, vos taxis et votre commerce. Lecture seule : il ne peut rien modifier.</small></div></div>
+      <div class="row"><div class="grow">Clé d’accès<small>${mk.active ? `active depuis le ${fdate(mk.created)}` : 'aucune clé : Claude ne peut pas se connecter'}</small></div><span class="badge ${mk.active ? 'good' : ''}">${mk.active ? 'Active' : 'Inactive'}</span></div>
+      <div class="sec-act" style="margin-top:12px"><button class="acc" id="mcpNew">${mk.active ? 'Nouvelle clé' : 'Générer une clé'}</button>${mk.active ? '<button class="ghost danger" id="mcpOff">Révoquer</button>' : ''}</div>
+      <p class="mute" style="font-size:12px">Une nouvelle clé remplace l’ancienne. Révoquer coupe l’accès de Claude immédiatement.</p>
     </section>`;
+  const mcpUrl = `${location.origin}/api/mcp`;
+  $('#mcpNew').onclick = safe(async () => {
+    if (mk.active && !(await ask('Remplacer la clé ?', 'L’ancienne clé ne marchera plus : il faudra mettre la nouvelle dans Claude.', 'Remplacer', false))) return;
+    const { key } = await api('/mcp-key', { method: 'POST' });
+    const code = `claude mcp add --transport http mon-revenu ${mcpUrl} --header "Authorization: Bearer ${key}"`;
+    const desk = JSON.stringify({ mcpServers: { 'mon-revenu': { command: 'npx', args: ['-y', 'mcp-remote', mcpUrl, '--header', 'Authorization:${MR_AUTH}'], env: { MR_AUTH: `Bearer ${key}` } } } }, null, 2);
+    sheet(`<h1>Clé Claude créée</h1>
+      <p class="alert warn">Copiez-la maintenant : elle ne sera plus jamais affichée. Ne la partagez pas, elle donne accès à vos chiffres.</p>
+      <label>Clé</label><div class="quick"><input value="${esc(key)}" readonly aria-label="Clé MCP"><button data-cp="${esc(key)}">Copier</button></div>
+      <h2>Claude Code (terminal)</h2><pre class="code">${esc(code)}</pre><button class="ghost" data-cp="${esc(code)}">Copier la commande</button>
+      <h2>Claude Desktop</h2><small class="mute">Réglages › Développeur › Modifier la config, puis collez dans claude_desktop_config.json (Node.js requis) :</small><pre class="code">${esc(desk)}</pre><button class="ghost" data-cp="${esc(desk)}">Copier la config</button>
+      <button class="full" id="mcpDone" style="margin-top:16px">J’ai copié la clé</button>`);
+    $('.sheet-body').onclick = safe(async (e) => { const b = e.target.closest('[data-cp]'); if (b) { await navigator.clipboard.writeText(b.dataset.cp); toast('Copié'); } });
+    $('#mcpDone').onclick = () => { closeSheet(); render(); };
+  });
+  $('#mcpOff') && ($('#mcpOff').onclick = safe(async () => {
+    if (!(await ask('Révoquer la clé ?', 'Claude ne pourra plus lire vos données jusqu’à ce que vous génériez une nouvelle clé.', 'Révoquer'))) return;
+    await api('/mcp-key', { method: 'DELETE' }); toast('Clé révoquée'); render();
+  }));
   $('#copy').onclick = safe(async () => {
     if (navigator.share) return navigator.share({ title: 'Mon Revenu', text: 'Installez l’app Mon Revenu :', url: APK }).catch(() => { });
     await navigator.clipboard.writeText(APK); toast('Lien copié');
