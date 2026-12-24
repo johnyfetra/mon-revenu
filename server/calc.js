@@ -83,7 +83,7 @@ export function vehicleStatus(v, payments, today, maint = [], loans = [], promos
 
 // level : ok | attention (projection > 80% revenu) | lourd (projection > revenu ou déjà dépassé)
 // Budget du mois.
-// - fixed : dépenses fixes du mois [{ amount, paid }] ; payées, elles sont aussi dans expenses (avec fixed_id).
+// - fixed : dépenses fixes du mois [{ amount, paid, paidAmount? }] ; payées, elles sont aussi dans expenses (avec fixed_id).
 // - dailyBudget : budget du jour choisi (sinon : (revenu − fixes) ÷ jours du mois).
 // - firstDay : jour du « nouveau départ » dans ce mois (moyenne et budget du jour comptés à partir de ce jour).
 // « Reste » = revenu − dépensé − fixes pas encore payées. Moyenne, projection et budget du jour portent sur les
@@ -97,7 +97,8 @@ export function budgetHealth(income, expenses, month, today, { fixed = [], daily
   const spent = sum(expenses);
   const variable = expenses.filter((e) => !e.fixed_id);
   const varSpent = sum(variable);
-  const fixedTotal = sum(fixed), fixedPaid = sum(fixed.filter((f) => f.paid)), fixedUnpaid = fixedTotal - fixedPaid;
+  // paidAmount : déjà payé sur la fixe (une enveloppe hebdo peut être payée en partie) ; sinon tout ou rien selon paid
+  const fixedTotal = sum(fixed), fixedPaid = fixed.reduce((t, f) => t + Math.min(f.amount, f.paidAmount ?? (f.paid ? f.amount : 0)), 0), fixedUnpaid = fixedTotal - fixedPaid;
   const avgDaily = counted ? varSpent / counted : 0;
   // invest : achats de marchandise du mois (commerce), comptés une fois comme les fixes
   const projected = (current ? Math.round(fixedTotal + avgDaily * span) : spent + fixedUnpaid) + invest;

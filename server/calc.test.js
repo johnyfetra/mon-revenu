@@ -146,3 +146,15 @@ test('budget: métriques de décision (épargne fin de mois, jours couverts)', (
   assert.equal(h.daysCovered, 169);
   assert.equal(h.paceGap, 0);
 });
+
+test('budget: enveloppe carburant payée chaque semaine, sans double compte', () => {
+  // carburant 25 000/semaine sur 31 jours = 110 714 prévus ; 2 pleins de 25 000 déjà payés (dans expenses avec fixed_id)
+  const fixed = [{ amount: 110714, paid: false, paidAmount: 50000 }, { amount: 300000, paid: true }];
+  const ex = [{ date: '2026-12-03', amount: 25000, fixed_id: 9 }, { date: '2026-12-10', amount: 25000, fixed_id: 9 }, { date: '2026-12-01', amount: 300000, fixed_id: 1 }, { date: '2026-12-10', amount: 20000 }];
+  const h = budgetHealth(1000000, ex, '2026-12', '2026-12-10', { fixed, dailyBudget: 10000 });
+  assert.equal(h.fixedPaid, 350000);
+  assert.equal(h.fixedUnpaid, 60714); // reste du carburant à prévoir
+  assert.equal(h.left, 1000000 - 370000 - 60714); // carburant compté une seule fois
+  assert.equal(h.varSpent, 20000); // les pleins ne mangent pas le budget du jour
+  assert.equal(h.todaySpent, 20000);
+});

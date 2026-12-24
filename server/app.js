@@ -62,6 +62,8 @@ ALTER TABLE stock_items ADD COLUMN IF NOT EXISTS photo_v TEXT;
 ALTER TABLE fixed_expenses ADD COLUMN IF NOT EXISTS since TEXT;
 ALTER TABLE fixed_expenses ADD COLUMN IF NOT EXISTS until TEXT;
 ALTER TABLE expenses ADD COLUMN IF NOT EXISTS skip_fixed INTEGER;
+-- per = 'week' : enveloppe payée chaque semaine (carburant…) ; amount = montant par semaine, plusieurs paiements par mois
+ALTER TABLE fixed_expenses ADD COLUMN IF NOT EXISTS per TEXT DEFAULT 'month';
 CREATE INDEX IF NOT EXISTS payments_vehicle ON payments(vehicle_id);
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
 `;
@@ -213,7 +215,10 @@ A.get('/expenses', async (req, res) => res.json(await q('SELECT * FROM expenses 
 A.post('/expenses', async (req, res) => {
   const date = req.body.date || today(), amount = int(req.body.amount);
   if (!isDate(date) || !(amount > 0)) return bad(res, 'Date et montant requis');
-  res.json(await one('INSERT INTO expenses (date,amount,note) VALUES (?,?,?) RETURNING *', date, amount, req.body.note || ''));
+  // carburant & co : imputé sur l'enveloppe hebdo (compté en fixe, pas dans le budget du jour) ; fixed_id: 0 = forcer une dépense du jour
+  const env = req.body.fixed_id === 0 || req.body.fixed_id === '0' ? null : await envelopeFor(req.body.note, date);
+  const e = await one('INSERT INTO expenses (date,amount,note,fixed_id) VALUES (?,?,?,?) RETURNING *', date, amount, req.body.note || '', env?.id ?? null);
+  res.json({ ...e, envelope: env?.label ?? null });
 });
 A.delete('/expenses/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM expenses WHERE id=?', int(req.params.id))) }));
 
@@ -422,20 +427,38 @@ A.put('/budget-start', async (req, res) => {
 
 // --- Dépenses fixes : une liste, cochée payée chaque mois (le paiement crée la dépense du mois) ---
 // Fixes du mois : payées ce mois, ou valables ce mois (since/until) ; sauf celles passées en dépense simple ce mois-là.
-const fixedOf = async (month, since = '') => (await q(`SELECT f.*, e.id AS expense_id, e.date AS paid_date, e.amount AS paid_amount
-  FROM fixed_expenses f LEFT JOIN expenses e ON e.fixed_id=f.id AND substr(e.date,1,7)=? AND e.date>=?
-  WHERE (e.id IS NOT NULL OR (f.active=1 AND coalesce(f.since,'')<=? AND (f.until IS NULL OR f.until>=?)))
-    AND NOT EXISTS (SELECT 1 FROM expenses x WHERE x.skip_fixed=f.id AND substr(x.date,1,7)=? AND x.date>=?)
-  ORDER BY coalesce(f.day, 99), f.label`, month, since, month, month, month, since)).map((f) => ({ ...f, paid: !!f.expense_id, amount: f.paid_amount ?? f.amount }));
+// Enveloppe hebdo : prévu du mois = montant/semaine × jours suivis ÷ 7 ; payée quand les dépenses imputées l'atteignent.
+// Fixe mensuelle : un paiement = payée (montant réellement payé).
+const fixedOf = async (month, since = '') => {
+  const dim = new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate(), days = dim - (since ? +since.slice(8, 10) : 1) + 1;
+  return (await q(`SELECT f.*, e.n, e.spent, e.last_date FROM fixed_expenses f
+    LEFT JOIN (SELECT fixed_id, count(*) AS n, sum(amount) AS spent, max(date) AS last_date FROM expenses WHERE fixed_id IS NOT NULL AND substr(date,1,7)=? AND date>=? GROUP BY fixed_id) e ON e.fixed_id=f.id
+    WHERE (e.n IS NOT NULL OR (f.active=1 AND coalesce(f.since,'')<=? AND (f.until IS NULL OR f.until>=?)))
+      AND NOT EXISTS (SELECT 1 FROM expenses x WHERE x.skip_fixed=f.id AND substr(x.date,1,7)=? AND x.date>=?)
+    ORDER BY coalesce(f.day, 99), f.label`, month, since, month, month, month, since)).map(({ n, spent, last_date, ...f }) => {
+    const paidAmount = spent || 0, paid_date = last_date || null;
+    if (f.per !== 'week') return { ...f, paid: !!n, paid_date, paidAmount, amount: n ? paidAmount : f.amount };
+    const target = Math.round((f.amount * days) / 7);
+    return { ...f, weekly: f.amount, target, paid: paidAmount >= target, paid_date, paidAmount, payments: n || 0, amount: Math.max(target, paidAmount) };
+  });
+};
+// Dépense du jour dont la description correspond à une enveloppe hebdo (« carburant moto » → Carburant) : imputée dessus.
+const envelopeFor = async (note, date) => {
+  const w = String(note || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter((x) => x.length >= 3);
+  if (!w.length) return null;
+  const month = date.slice(0, 7);
+  const envs = await q("SELECT id, label FROM fixed_expenses WHERE per='week' AND active=1 AND coalesce(since,'')<=? AND (until IS NULL OR until>=?)", month, month);
+  return envs.find((f) => { const l = f.label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/)[0]; return l.length >= 3 && w.some((x) => x.startsWith(l) || l.startsWith(x)); }) || null;
+};
 const cleanFixed = (b) => {
-  const f = { label: String(b.label || '').trim().slice(0, 60), amount: int(b.amount), day: b.day === '' || b.day == null ? null : int(b.day) };
+  const f = { label: String(b.label || '').trim().slice(0, 60), amount: int(b.amount), day: b.day === '' || b.day == null ? null : int(b.day), per: b.per === 'week' ? 'week' : 'month' };
   return f.label && f.amount > 0 && (f.day === null || (f.day >= 1 && f.day <= 31)) ? f : null;
 };
 A.get('/fixed', async (req, res) => { const month = isMonth(req.query.month) ? req.query.month : today().slice(0, 7); res.json(await fixedOf(month, (await startOf(month)).since)); });
 A.post('/fixed', async (req, res) => {
   const f = cleanFixed(req.body);
   if (!f) return bad(res, 'Nom, montant et jour (1 à 31) valides requis');
-  res.json(await one('INSERT INTO fixed_expenses (label,amount,day,since) VALUES (?,?,?,?) RETURNING *', f.label, f.amount, f.day, monthOf(req.body)));
+  res.json(await one('INSERT INTO fixed_expenses (label,amount,day,since,per) VALUES (?,?,?,?,?) RETURNING *', f.label, f.amount, f.day, monthOf(req.body), f.per));
 });
 // Modifier à partir du mois choisi : si elle existait avant, l'ancienne version s'arrête au mois précédent
 // et une nouvelle prend le relais (les mois passés gardent leur nom et leur montant).
@@ -444,15 +467,15 @@ A.put('/fixed/:id', async (req, res) => {
   if (!f) return bad(res, 'Nom, montant et jour (1 à 31) valides requis');
   const old = await one('SELECT * FROM fixed_expenses WHERE id=?', id);
   if (!old) return bad(res, 'Dépense fixe introuvable', 404);
-  if ((old.since || '') >= month) return res.json({ ok: !!(await run('UPDATE fixed_expenses SET label=?, amount=?, day=? WHERE id=?', f.label, f.amount, f.day, id)) });
+  if ((old.since || '') >= month) return res.json({ ok: !!(await run('UPDATE fixed_expenses SET label=?, amount=?, day=?, per=? WHERE id=?', f.label, f.amount, f.day, f.per, id)) });
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
     const x = async (sql, ...p) => (await c.query(toPg(sql), p)).rows;
-    const [n] = await x('INSERT INTO fixed_expenses (label,amount,day,since,until) VALUES (?,?,?,?,?) RETURNING id', f.label, f.amount, f.day, month, old.until);
+    const [n] = await x('INSERT INTO fixed_expenses (label,amount,day,since,until,per) VALUES (?,?,?,?,?,?) RETURNING id', f.label, f.amount, f.day, month, old.until, f.per);
     await x('UPDATE fixed_expenses SET until=? WHERE id=?', prevMonth(month), id);
     // paiements et remplacements de ce mois et après : rattachés à la nouvelle version
-    await x('UPDATE expenses SET fixed_id=?, note=? WHERE fixed_id=? AND substr(date,1,7)>=?', n.id, f.label, id, month);
+    await x(`UPDATE expenses SET fixed_id=?, note=${old.per === 'week' ? 'note' : '?'} WHERE fixed_id=? AND substr(date,1,7)>=?`, ...(old.per === 'week' ? [n.id, id, month] : [n.id, f.label, id, month]));
     await x('UPDATE expenses SET skip_fixed=? WHERE skip_fixed=? AND substr(date,1,7)>=?', n.id, id, month);
     await c.query('COMMIT');
   } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
@@ -484,8 +507,14 @@ A.post('/fixed/:id/pay', async (req, res) => {
   const month = isMonth(req.body.month) ? req.body.month : today().slice(0, 7), id = int(req.params.id);
   const f = await one('SELECT * FROM fixed_expenses WHERE id=?', id);
   if (!f) return bad(res, 'Dépense fixe introuvable', 404);
+  const { since } = await startOf(month);
+  if (f.per === 'week') {
+    if (req.body.paid) await run('INSERT INTO expenses (date,amount,note,fixed_id) VALUES (?,?,?,?)', month === today().slice(0, 7) ? today() : `${month}-01`, f.amount, f.label, id);
+    else await run('DELETE FROM expenses WHERE id=(SELECT max(id) FROM expenses WHERE fixed_id=? AND substr(date,1,7)=? AND date>=?)', id, month, since);
+    return res.json({ ok: true });
+  }
   // après un nouveau départ, le paiement d'avant la date reste dans l'historique : la fixe est à recocher
-  await run('DELETE FROM expenses WHERE fixed_id=? AND substr(date,1,7)=? AND date>=?', id, month, (await startOf(month)).since);
+  await run('DELETE FROM expenses WHERE fixed_id=? AND substr(date,1,7)=? AND date>=?', id, month, since);
   if (req.body.paid) {
     const amount = req.body.amount ? int(req.body.amount) : f.amount;
     if (!(amount > 0)) return bad(res, 'Montant invalide');
@@ -617,7 +646,7 @@ A.get('/dashboard', async (req, res) => {
   const month = isMonth(req.query.month) ? req.query.month : today().slice(0, 7);
   const [{ since, sources, expenses, taxiIncome, salesIncome, fixed, health }, todayItems, todayIncomes, rows] = await Promise.all([
     monthData(month),
-    q('SELECT id, amount, note FROM expenses WHERE date=? AND fixed_id IS NULL ORDER BY id DESC', today()),
+    q("SELECT e.id, e.amount, e.note, f.label AS envelope FROM expenses e LEFT JOIN fixed_expenses f ON f.id=e.fixed_id WHERE e.date=? AND (e.fixed_id IS NULL OR f.per='week') ORDER BY e.id DESC", today()),
     q('SELECT id, amount, source FROM incomes WHERE date=? AND once=1 ORDER BY id DESC', today()),
     q(vehiclesQuery),
   ]);

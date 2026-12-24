@@ -868,3 +868,6 @@ body:not(.desk) .sec-act > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 /* App › Connecter Claude : blocs de commande copiables */
 .mcp-sec { margin-top: 20px; }
 pre.code { white-space: pre-wrap; word-break: break-all; font: 12px/1.45 var(--mono, ui-monospace, monospace); background: var(--fill, var(--hover)); border-radius: 10px; padding: 10px 12px; margin: 8px 0; max-height: 220px; overflow: auto; }
+/* enveloppe hebdo : petite barre de progression sous le nom */
+.bars.env { display: block; height: 4px; margin-top: 6px; max-width: 160px; border-radius: 9px; background: var(--fill, var(--rule)); overflow: hidden; }
+.bars.env i { display: block; height: 100%; background: var(--acc); border-radius: 9px; }
