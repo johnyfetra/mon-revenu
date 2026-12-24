@@ -24,7 +24,40 @@ test('coach: discipline, série, postes de dépense, alertes', () => {
 
 test('coach: réponse sans IA selon la question', () => {
   const a = analyze([cur], '2026-12-24');
-  assert.match(fallbackReply('Combien je peux épargner ?', a), /par mois/);
+  assert.match(fallbackReply('Combien je peux épargner ?', a), /Si rien ne change : 200\s000\sAr dépensés de plus/); // épargne négative dite en clair
   assert.match(fallbackReply('où va mon argent', a), /repas/);
   assert.match(fallbackReply('à quoi faire attention', a), /Loyer/);
+});
+
+test('cerveau : montants écrits de plusieurs façons', async () => {
+  const { parseAmounts } = await import('./coach.js');
+  assert.deepEqual(parseAmounts('un téléphone à 800k'), [800000]);
+  assert.deepEqual(parseAmounts('800 000 Ar'), [800000]);
+  assert.deepEqual(parseAmounts('1,5 million'), [1500000]);
+  assert.deepEqual(parseAmounts('objectif 5M'), [5000000]);
+  assert.deepEqual(parseAmounts('mon 13e mois'), []); // pas un montant
+});
+
+test('cerveau : comprend la phrase (fautes, sans accents, malgache)', async () => {
+  const { understand } = await import('./coach.js');
+  const a = analyze([cur], '2026-12-24');
+  const i = (q) => understand(q, a).intent;
+  assert.equal(i('mon salire dec est avec 13 emem c pouquoi il est doublé'), 'exceptional');
+  assert.equal(i('est ce que je peux acheter un telephone a 800k'), 'afford');
+  assert.equal(i('si je dépense 50 000 par jour ?'), 'whatif');
+  assert.equal(i('je veux epargner 2 millions par mois'), 'goal');
+  assert.equal(i('combien jai depense en taxi be'), 'category');
+  assert.equal(i('j ai dépensé combien hier'), 'yesterday');
+  assert.equal(i('quel est mon epagne'), 'saving'); // faute de frappe
+  assert.equal(i('ohatrinona ny tahiry'), 'saving'); // malgache
+  assert.equal(i('donne moi des conseils'), 'advice');
+  assert.equal(i('mes charges fixes'), 'fixed');
+});
+
+test('cerveau : réponses calculées', () => {
+  const a = analyze([cur], '2026-12-24');
+  assert.match(fallbackReply('mon salaire est doublé avec le 13e mois', a), /salaire normal est de 500\s000\sAr/);
+  assert.match(fallbackReply('je peux acheter un truc à 100k ?', a), /^Oui/);
+  assert.match(fallbackReply('je peux acheter une voiture à 50 millions ?', a), /^Pas maintenant/);
+  assert.match(fallbackReply('si je dépense 20 000 par jour', a), /Si vous dépensez 20\s000\sAr par jour/);
 });
