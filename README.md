@@ -30,6 +30,8 @@ Données : Postgres (variable `DATABASE_URL`). Les tables se créent au premier 
 - **Budget** : revenu du mois = sources + versements taxis reçus ce mois. Projection = moyenne/jour × jours du mois.
   - `attention` si projection > 80 % du revenu, `lourd` si projection ou dépenses > revenu.
 - **Sérieux conducteur** = payé ÷ dû (%).
+- **Versement à confirmer** : le conducteur confirme ou conteste (raison obligatoire, visible par l'admin). Sans réponse, il est accepté automatiquement une fois passé le dimanche de la semaine où l'admin l'a noté ou corrigé.
+- **Écran conducteur** : reste de la semaine, semaines précédentes et dettes (prêts, part d'entretien payée par l'admin) séparés ; les versements remboursent d'abord les semaines passées, puis les dettes. Mise à jour toutes les 4 s (`GET /api/driver/sync`), bouton « Synchroniser » en secours.
 - **Vidange** : prochaine = km dernière vidange + intervalle km, et/ou date dernière vidange + fréquence (2 sem., 1 mois…).
 
 ## Rappels (admin et conducteur)

@@ -65,6 +65,11 @@ ALTER TABLE expenses ADD COLUMN IF NOT EXISTS skip_fixed INTEGER;
 -- per = 'week' : enveloppe payée chaque semaine (carburant…) ; amount = montant par semaine, plusieurs paiements par mois
 ALTER TABLE fixed_expenses ADD COLUMN IF NOT EXISTS per TEXT DEFAULT 'month';
 CREATE INDEX IF NOT EXISTS payments_vehicle ON payments(vehicle_id);
+-- raison donnée par le conducteur quand il conteste un versement
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS contest_reason TEXT;
+-- noted = jour où l'admin a saisi / corrigé le versement ; auto_ok = 1 : accepté automatiquement (pas de réponse du conducteur)
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS noted TEXT;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS auto_ok INTEGER;
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
 `;
 // Une fois par démarrage (chaque instance serverless) ; IF NOT EXISTS = sans effet si déjà fait.
@@ -165,8 +170,13 @@ app.post('/api/logout', auth(), async (req, res) => {
 
 // --- Helpers taxis ---
 // Une requête pour tous les versements et entretiens des véhicules demandés (pas une par véhicule)
+// Versement sans réponse du conducteur : accepté automatiquement une fois passé le dimanche de la semaine où il a été noté.
+// Appliqué à la lecture (pas de tâche planifiée) : le résultat est le même dès que quelqu'un ouvre l'app.
+const mondayOf = (d) => { const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
+const autoAccept = () => run('UPDATE payments SET confirmed=1, auto_ok=1 WHERE confirmed IS NULL AND coalesce(noted, date) < ?', mondayOf(today()));
 const withStatus = async (vs) => {
   const ids = vs.map((v) => v.id);
+  if (ids.length) await autoAccept();
   const [ps, ms, ls, promos] = vs.length ? await Promise.all([
     q('SELECT * FROM payments WHERE vehicle_id = ANY(?) ORDER BY date DESC, id DESC', ids),
     q('SELECT id, vehicle_id, date, km, cost, kind, label, paid_by, owner_share, by_driver, confirmed FROM oil_changes WHERE vehicle_id = ANY(?) ORDER BY date DESC, id DESC', ids),
@@ -291,14 +301,14 @@ A.delete('/vehicles/:id', async (req, res) => res.json({ ok: !!(await run('DELET
 A.post('/vehicles/:id/payments', async (req, res) => {
   const date = req.body.date || today(), amount = int(req.body.amount);
   if (!isDate(date) || !(amount > 0)) return bad(res, 'Date et montant requis');
-  res.json(await one('INSERT INTO payments (vehicle_id,date,amount,note) VALUES (?,?,?,?) RETURNING *', int(req.params.id), date, amount, req.body.note || ''));
+  res.json(await one('INSERT INTO payments (vehicle_id,date,amount,note,noted) VALUES (?,?,?,?,?) RETURNING *', int(req.params.id), date, amount, req.body.note || '', today()));
 });
 // Modifiable tant que le conducteur ne l'a pas confirmé ; s'il l'avait contesté, il doit le revérifier.
 A.put('/payments/:id', async (req, res) => {
   const date = req.body.date, amount = int(req.body.amount);
   if (!isDate(date || '') || !(amount > 0)) return bad(res, 'Date et montant requis');
-  const p = await one('UPDATE payments SET date=?, amount=?, confirmed=NULL WHERE id=? AND confirmed IS DISTINCT FROM 1 RETURNING id', date, amount, int(req.params.id));
-  if (!p) return bad(res, 'Versement déjà confirmé par le conducteur : il ne peut plus être modifié', 409);
+  const p = await one('UPDATE payments SET date=?, amount=?, confirmed=NULL, contest_reason=NULL, noted=? WHERE id=? AND confirmed IS DISTINCT FROM 1 RETURNING id', date, amount, today(), int(req.params.id));
+  if (!p) return bad(res, 'Versement déjà confirmé (par le conducteur ou automatiquement) : il ne peut plus être modifié', 409);
   res.json({ ok: true });
 });
 A.delete('/payments/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM payments WHERE id=?', int(req.params.id))) }));
@@ -401,7 +411,7 @@ function payAlert(v, forDriver) {
 }
 const contestAlert = (v) => {
   const n = v.payments.filter((p) => p.confirmed === 0);
-  return n.length ? { kind: 'pay', t: 'bad', id: v.id, m: `${v.name} : ${v.driver_name || 'le conducteur'} conteste ${n.length} versement${n.length > 1 ? 's' : ''} (${n.map((p) => `${frDate(p.date)} ${fm(p.amount)}`).join(', ')}).` } : null;
+  return n.length ? { kind: 'pay', t: 'bad', id: v.id, m: `${v.name} : ${v.driver_name || 'le conducteur'} conteste ${n.length} versement${n.length > 1 ? 's' : ''} (${n.map((p) => `${frDate(p.date)} ${fm(p.amount)}${p.contest_reason ? ` : « ${p.contest_reason} »` : ''}`).join(', ')}).` } : null;
 };
 const maintAlert = (v) => {
   const n = v.maint.filter((m) => m.by_driver && m.cost > 0 && m.confirmed == null);
@@ -706,10 +716,21 @@ app.get('/api/notifications', auth(), async (req, res) => {
 });
 // --- Conducteur ---
 app.get('/api/driver/vehicles', auth('driver'), async (req, res) => res.json(await withStatus(await q(vehiclesQuery + ' WHERE v.driver_id=?', req.user.id))));
-// Le conducteur confirme (1) ou conteste (0) un versement saisi par l'admin
+// Empreinte de tout ce que voit le conducteur : la page l'interroge toutes les quelques secondes et ne recharge que si elle change.
+// shortcut: sondage court (pas de WebSocket/SSE) ; suffisant pour quelques conducteurs, passer à un canal temps réel si la flotte grossit.
+app.get('/api/driver/sync', auth('driver'), async (req, res) => res.json(await autoAccept().then(() => one(`SELECT md5(concat(
+  (SELECT string_agg(concat_ws(',', id, date, amount, confirmed), ';' ORDER BY id) FROM payments WHERE vehicle_id IN (SELECT id FROM vehicles WHERE driver_id=$1)), '|',
+  (SELECT string_agg(concat_ws(',', id, date, kind, amount), ';' ORDER BY id) FROM loans WHERE vehicle_id IN (SELECT id FROM vehicles WHERE driver_id=$1)), '|',
+  (SELECT string_agg(concat_ws(',', id, cost, paid_by, owner_share, confirmed), ';' ORDER BY id) FROM oil_changes WHERE vehicle_id IN (SELECT id FROM vehicles WHERE driver_id=$1)), '|',
+  (SELECT string_agg(concat_ws(',', id, weekly_amount, start_date, current_km, last_oil_km, last_oil_date, oil_interval_km, oil_interval_days), ';' ORDER BY id) FROM vehicles WHERE driver_id=$1), '|',
+  (SELECT string_agg(concat_ws(',', id, vehicle_id, date_from, date_to, pct), ';' ORDER BY id) FROM promos))) AS sig`, req.user.id))));
+// Le conducteur confirme (1) ou conteste (0, raison obligatoire) un versement saisi par l'admin
 app.post('/api/driver/payments/:id/confirm', auth('driver'), async (req, res) => {
-  const ok = await run('UPDATE payments SET confirmed=? WHERE id=? AND vehicle_id IN (SELECT id FROM vehicles WHERE driver_id=?)', req.body.ok ? 1 : 0, int(req.params.id), req.user.id);
-  res.json({ ok: !!ok });
+  const reason = String(req.body.reason || '').trim().slice(0, 200);
+  if (!req.body.ok && !reason) return bad(res, 'Indiquez la raison de la contestation');
+  const ok = await run('UPDATE payments SET confirmed=?, contest_reason=? WHERE id=? AND confirmed IS NULL AND vehicle_id IN (SELECT id FROM vehicles WHERE driver_id=?)', req.body.ok ? 1 : 0, req.body.ok ? null : reason, int(req.params.id), req.user.id);
+  if (!ok) return bad(res, 'Versement déjà accepté ou introuvable', 409);
+  res.json({ ok: true });
 });
 // Le conducteur déclare un entretien (vidange : km obligatoire). S'il indique un coût, c'est lui qui a payé :
 // la part du propriétaire (50 % vidange, 100 % pièce) sera déduite après validation par l'admin.

@@ -56,6 +56,11 @@ export function vehicleStatus(v, payments, today, maint = [], loans = [], promos
   const paid = sum(payments) + credit + l.credit;
   const balance = paid - due; // >= 0 : semaine réglée / avance
   const arrears = Math.max(0, rent - (weekDue.at(-1) || 0) + owed + l.owed - paid);
+  // retard découpé pour le conducteur : les versements couvrent d'abord les semaines passées, puis les dettes (prêts, part d'entretien)
+  const pastLeft = Math.min(arrears, Math.max(0, rent - (weekDue.at(-1) || 0) - paid));
+  const debtLeft = arrears - pastLeft;
+  const weekLeft = Math.max(0, -balance - arrears); // reste sur la semaine en cours
+  const weekPaid = Math.max(0, (weekDue.at(-1) || 0) - weekLeft); // déjà couvert sur la semaine en cours
   const daily = v.weekly_amount / 7;
   const lateDays = arrears > 0 && daily > 0 ? Math.ceil(arrears / daily) : 0;
   const lastPayment = payments.map((p) => p.date).sort().at(-1) || null;
@@ -78,7 +83,7 @@ export function vehicleStatus(v, payments, today, maint = [], loans = [], promos
       daysLeft: byDate ? v.oil_interval_days - daysSince : null, // < 0 : date dépassée
     };
   }
-  return { days, weeks, weekStart, weekEnd, weekDaysLeft, rent, discount, due, paid, balance, arrears, lateDays, lastPayment, score, oil, maintCredit: credit, maintOwed: owed, loanCredit: l.credit, loanOwed: l.owed };
+  return { days, weeks, weekStart, weekEnd, weekDaysLeft, rent, discount, due, paid, balance, arrears, pastLeft, debtLeft, weekLeft, weekPaid, lateDays, lastPayment, score, oil, maintCredit: credit, maintOwed: owed, loanCredit: l.credit, loanOwed: l.owed };
 }
 
 // level : ok | attention (projection > 80% revenu) | lourd (projection > revenu ou déjà dépassé)

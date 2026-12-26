@@ -158,3 +158,18 @@ test('budget: enveloppe carburant payée chaque semaine, sans double compte', ()
   assert.equal(h.varSpent, 20000); // les pleins ne mangent pas le budget du jour
   assert.equal(h.todaySpent, 20000);
 });
+
+test('taxi conducteur: semaine en cours, semaines passées et dettes séparées', () => {
+  const v = { type: 'velo', start_date: '2026-12-01', weekly_amount: 70000 };
+  // semaine 1 payée à moitié, prêt 20 000, on est en semaine 2
+  const s = vehicleStatus(v, [{ date: '2026-12-03', amount: 35000 }], '2026-12-10', [], [{ kind: 'pret', amount: 20000 }]);
+  assert.equal(s.pastLeft, 35000);
+  assert.equal(s.debtLeft, 20000);
+  assert.equal(s.weekLeft, 70000);
+  assert.equal(s.pastLeft + s.debtLeft + s.weekLeft, -s.balance);
+  // semaine passée soldée, prêt remboursé en partie, semaine en cours commencée
+  const t = vehicleStatus(v, [{ date: '2026-12-03', amount: 80000 }, { date: '2026-12-09', amount: 30000 }], '2026-12-10', [], [{ kind: 'pret', amount: 20000 }]);
+  assert.equal(t.pastLeft, 0);
+  assert.equal(t.debtLeft, 0);
+  assert.equal(t.weekLeft, 50000);
+});
