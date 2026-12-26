@@ -9,4 +9,4 @@ android/local.properties
 android/app/src/main/assets/public
 
 .vercel
-.env*
+config.bat
