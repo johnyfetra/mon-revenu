@@ -564,7 +564,7 @@ A.post('/commerce/sync', async (_, res) => {
   try { res.json(await syncMonColis()); } catch (e) { bad(res, e.message, 502); }
 });
 async function syncMonColis() {
-  const base = process.env.MON_COLIS_URL || 'https://app-mon-colis.vercel.app';
+  const base = process.env.MON_COLIS_URL || 'https://colis.johnyftr.com';
   const r = await fetch(`${base}/api/export/articles`, { headers: { authorization: `Bearer ${process.env.MON_COLIS_KEY}` }, signal: AbortSignal.timeout(20000) }).catch(() => null);
   if (!r?.ok) throw new Error(`Mon Colis ne répond pas (${r?.status ?? 'réseau'})`);
   const { articles = [] } = await r.json();

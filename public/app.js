@@ -767,7 +767,7 @@ function itemSheet(it) {
     <small class="mute">Acheté le ${fdate(it.bought_at)} · ${esc(transport(it))}${(it.status || '').includes('fret à confirmer') ? ' · fret à confirmer' : ''}</small>
     <div class="grid grid3" style="margin-top:12px">${kpi('Vendus', `${it.sold} / ${it.qty}`)}${kpi('Coût / unité', money(it.unit))}${kpi('Vendu à / unité', it.sold ? money(avgPrice(it)) : '—')}</div>
     <div class="grid" style="margin-top:8px">${kpi('Encaissé', money(it.revenue))}${kpi(`Bénéfice net${it.sold ? ` · ${margin(it)} %` : ''}`, money(it.profit), it.profit < 0 ? 'bad' : 'good')}</div>
-    ${it.ext_id ? `<a class="ghost-link" href="https://app-mon-colis.vercel.app/app" target="_blank" rel="noopener">Voir le suivi dans Mon Colis ${icon('next')}</a>` : ''}
+    ${it.ext_id ? `<a class="ghost-link" href="https://colis.johnyftr.com/admin/articles" target="_blank" rel="noopener">Voir le suivi dans Mon Colis ${icon('next')}</a>` : ''}
     </div><div class="vd-r">
     ${it.left ? `<form id="sale"><h2>Nouvelle vente</h2><div class="grid" style="border:0"><div>${numField('Quantité', 'qty', `required min="1" max="${it.left}" value="1"`)}</div><div>${numField('Prix de vente / unité', 'price', `required min="0" value="${price}"`)}</div></div>
       ${field('Date', 'date', `type="date" required value="${today()}"`)}<p class="alert" id="sx"></p><button class="full">Enregistrer la vente</button></form>` : '<p class="alert good">Tout est vendu.</p>'}
