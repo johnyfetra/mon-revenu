@@ -891,7 +891,7 @@ async function renderApp() {
 // ---------- Conducteur ----------
 // Accueil : seulement le reste à payer et les versements notés par le propriétaire à confirmer.
 // Dettes : prêts et parts d'entretien avancées par le propriétaire. Ma moto : vidange, entretien, historique.
-const DTABS = [['home', 'home', 'Accueil'], ['debts', 'budget', 'Dettes'], ['moto', 'moto', 'Mon taxi']];
+const DTABS = [['home', 'home', 'Accueil'], ['oil', 'drop', 'Vidange'], ['debts', 'budget', 'Dettes'], ['moto', 'moto', 'Mon taxi']];
 const sundayOf = (d) => plusDays(d, (7 - new Date(d + 'T00:00').getDay()) % 7);
 const dayWord = (d) => d === today() ? 'aujourd’hui' : d === plusDays(today(), -1) ? 'hier' : 'le ' + fdate(d);
 const pendingOf = (vs) => vs.flatMap((v) => v.payments.filter((p) => p.confirmed == null));
@@ -914,7 +914,7 @@ function driverHome(vs) {
   const pend = pendingOf(vs);
   return `${pend.map((p) => `<div class="notif" data-pid="${p.id}"><div class="grow"><b>Vous avez payé ${money(p.amount)} ${dayWord(p.date)}</b><small>Noté par le propriétaire · sans réponse, accepté automatiquement après le ${fdate(sundayOf(p.noted || p.date))}</small></div>
       <div class="notif-act"><button class="acc" data-cf="${p.id}" data-ok="1">${icon('check')}Confirmer</button><button class="ghost danger" data-cf="${p.id}" data-ok="0">Contester</button></div></div>`).join('')}
-    ${(state.notes || []).filter((n) => n.kind === 'oil').map((n) => `<div class="alert ${n.t}">${esc(n.m)}</div>`).join('')}
+    ${(state.notes || []).filter((n) => n.kind === 'oil').map((n) => `<div class="alert ${n.t} tap" data-go="oil">${esc(n.m)} ›</div>`).join('')}
     ${vs.map((v) => { const s = v.status, total = s.weekLeft + s.pastLeft + s.debtLeft; return `<section class="pay-card">
       ${vs.length > 1 ? `<small class="mute">${esc(v.name)}</small>` : ''}
       <div class="pay-big ${s.weekLeft ? 'bad' : 'good'}"><small>${s.weekLeft ? 'Reste à payer cette semaine' : 'Semaine payée'}</small><b>${s.weekLeft ? fmt(s.weekLeft) : icon('check') + ' 0'}<sup>${CUR}</sup></b></div>
@@ -937,25 +937,44 @@ function driverDebts(vs) {
 function driverMoto(vs) {
   return vs.map((v) => { const s = v.status, o = s.oil; return `<section style="margin-bottom:28px">
     <div class="taxi" style="cursor:default"><div class="ic">${thumb(v.photo, icon(v.type))}</div><div class="grow" style="flex:1"><b>${esc(v.name)}</b>${plate(v)}<br><small class="mute">${money(v.weekly_amount)} / semaine</small></div>${statusBadge(s)}</div>
-    ${o ? `<h2>Vidange ${o.due ? '<span class="warn">bientôt</span>' : '<span class="good">OK</span>'}</h2>
-      <div class="row">${icon('drop')}<div class="grow">${o.nextKm != null ? `Prochaine vidange à <b class="num">${fmt(o.nextKm)} km</b>` : `${fmt(o.kmSince)} km depuis la dernière`}<small>compteur ${fmt(v.current_km)} km${o.kmLeft != null ? ` · ${o.kmLeft > 0 ? `encore ${fmt(o.kmLeft)} km` : `dépassée de ${fmt(-o.kmLeft)} km`}` : ''}</small></div></div>${oilDate(v, o)}
-      <form class="quick" data-km="${v.id}"><input name="km" type="number" inputmode="numeric" placeholder="Km du compteur aujourd’hui" required><button>OK</button></form>` : ''}
     <h2>Entretien <span>${v.maint.length}</span></h2>
-    <div class="bar">${v.type === 'moto' ? `<button class="ghost" data-dm="${v.id}" data-k="vidange">${icon('drop')} Vidange faite</button>` : ''}<button class="ghost" data-dm="${v.id}" data-k="piece">${icon('plus')} Pièce / réparation</button></div>
+    <div class="bar"><button class="ghost" data-dm="${v.id}" data-k="piece">${icon('plus')} Pièce / réparation</button></div>
     ${v.maint.map((m) => maintRow(m, false, v)).join('')}
     <h2>Mes versements <span>${v.payments.length}</span></h2>
     <div class="grid grid3">${kpi(`Dû · ${s.weeks} sem.`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.arrears ? money(s.arrears) : '—', s.arrears ? 'bad' : '')}</div>${maintNote(s)}
     ${v.payments.map(payRow).join('') || empty('Aucun versement.')}
   </section>`; }).join('') || empty('Aucun véhicule assigné.');
 }
+// Vidange (motos) : état en gros, km du compteur à saisir, bouton « vidange faite », historique
+function driverOil(vs) {
+  const motos = vs.filter((v) => v.status.oil);
+  return motos.map((v) => { const o = v.status.oil, late = (o.kmLeft != null && o.kmLeft <= 0) || (o.daysLeft != null && o.daysLeft <= 0);
+    const cls = late ? 'bad' : o.due ? 'warn' : 'good', pct = v.oil_interval_km ? Math.min(100, Math.round((o.kmSince / v.oil_interval_km) * 100)) : 0;
+    const done = v.maint.filter((m) => m.kind === 'vidange');
+    return `<section class="pay-card">
+      ${motos.length > 1 ? `<small class="mute">${esc(v.name)}</small>` : ''}
+      <div class="pay-big ${cls}"><small>${late ? 'Vidange dépassée' : o.due ? 'Vidange à faire bientôt' : 'Vidange OK'}</small>
+        <b>${o.kmLeft == null ? fmt(o.kmSince) : fmt(Math.abs(o.kmLeft))}<sup>km</sup></b></div>
+      <small class="mute">${o.kmLeft == null ? 'depuis la dernière vidange' : o.kmLeft > 0 ? 'restants avant la prochaine vidange' : 'de dépassement : faites la vidange'}</small>
+      ${v.oil_interval_km ? `<div class="oil-bar ${cls}"><i style="width:${pct}%"></i></div>` : ''}
+      ${o.nextKm != null ? `<div class="pay-line"><span>Prochaine vidange</span><b>${fmt(o.nextKm)} km</b></div>` : ''}
+      ${o.nextDate ? `<div class="pay-line ${o.daysLeft <= 0 ? 'bad' : o.byDays ? 'warn' : ''}"><span>Au plus tard le</span><b>${fdate(o.nextDate)}</b></div>` : ''}
+      <div class="pay-line"><span>Compteur actuel</span><b>${fmt(v.current_km)} km</b></div>
+      <label>Km du compteur aujourd’hui</label>
+      <form class="quick" data-km="${v.id}"><input name="km" type="number" inputmode="numeric" min="${v.current_km || 0}" placeholder="${fmt(v.current_km)}" required><button>OK</button></form>
+      <button class="full acc" data-dm="${v.id}" data-k="vidange">${icon('check')} J’ai fait la vidange</button>
+    </section>
+    <h2>Vidanges faites <span>${done.length}</span></h2>${done.map((m) => maintRow(m, false, v)).join('') || empty('Aucune vidange notée.')}`; }).join('') || empty('Pas de moto : rien à suivre pour la vidange.');
+}
 async function renderDriver() {
   const vs = await api('/driver/vehicles'), tab = state.dtab || 'home', n = pendingOf(vs).length;
   state.pending = new Set(pendingOf(vs).map((p) => p.id));
   const t = $('#tabs'); t.hidden = false;
-  t.innerHTML = DTABS.map(([k, i, l]) => `<a href="#" data-dt="${k}" class="${tab === k ? 'on' : ''}">${icon(i)}${l}${k === 'home' && n ? `<i class="nbadge">${n}</i>` : ''}</a>`).join('');
+  const oilDue = vs.filter((v) => v.status.oil?.due).length;
+  t.innerHTML = DTABS.filter(([k]) => k !== 'oil' || vs.some((v) => v.status.oil)).map(([k, i, l]) => `<a href="#" data-dt="${k}" class="${tab === k ? 'on' : ''}">${icon(i)}${l}${k === 'home' && n ? `<i class="nbadge">${n}</i>` : k === 'oil' && oilDue ? `<i class="nbadge">!</i>` : ''}</a>`).join('');
   t.onclick = (e) => { const a = e.target.closest('[data-dt]'); if (a) { e.preventDefault(); state.dtab = a.dataset.dt; render(); } };
   $('#app').innerHTML = `<div class="bar"><span class="eyebrow" style="flex:1">Bonjour ${esc(state.user.name)}</span><button class="icon" id="sync" aria-label="Synchroniser">${icon('sync')}</button>${themeBtn()}<button class="icon" id="out" aria-label="Déconnexion">${icon('out')}</button></div>
-    ${{ home: driverHome, debts: driverDebts, moto: driverMoto }[tab](vs)}`;
+    ${{ home: driverHome, oil: driverOil, debts: driverDebts, moto: driverMoto }[tab](vs)}`;
   $('#out').onclick = logout;
   // si le temps réel n'est pas passé (réseau coupé…) : recharge tout et cherche une mise à jour de l'app
   $('#sync').onclick = safe(async () => { cache.clear(); state.sig = null; await api('/driver/vehicles'); navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => { }); await render(); toast('À jour'); });
@@ -1030,15 +1049,17 @@ async function checkNotes() {
   const key = 'notesSeen:' + state.user.id, sig = today() + notes.map((n) => n.m).join('|');
   if (!notes.length || store(key) === sig) return;
   store(key, sig);
+  if (!admin && state.dtab === 'oil') return; // déjà sur l'onglet Vidange
   if (document.hidden) {
     if (window.Notification?.permission === 'granted') new Notification(noteTitle(notes.length), { body: notes.map((n) => n.m).join('\n'), icon: 'icon-192.png', tag: 'rappels' });
     return;
   }
   const oilOnly = notes.every((n) => n.kind === 'oil');
-  ask(oilOnly ? 'Vidange à prévoir' : 'Rappels', notes.map((n) => n.m).join('\n'), admin ? 'Voir les taxis' : 'Compris', false, oilOnly ? 'drop' : 'moto').then((ok) => {
+  ask(oilOnly ? 'Vidange à prévoir' : 'Rappels', notes.map((n) => n.m).join('\n'), admin ? 'Voir les taxis' : 'Voir la vidange', false, oilOnly ? 'drop' : 'moto').then((ok) => {
     // clic = geste utilisateur : seul moment où le navigateur accepte de demander la permission
     if (window.Notification?.permission === 'default' && !window.Capacitor) Notification.requestPermission();
     if (ok && admin && state.tab !== 'taxis') { state.tab = 'taxis'; render(); }
+    if (ok && !admin && state.dtab !== 'oil') { state.dtab = 'oil'; render(); }
   });
 }
 setInterval(() => state.token && checkNotes().then(() => state.user?.role === 'admin' && renderTabs()), 30 * 60 * 1000);

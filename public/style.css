@@ -912,3 +912,9 @@ body:not(.desk) .sheet-body .dlg-item { margin: 12px 0 0; }
 .pay-line.total span { font-weight: 700; }
 .pay-line.total b { font-size: 24px; }
 .pay-card > small { margin-top: 8px; font-size: 13px; }
+
+/* Conducteur : jauge des km depuis la dernière vidange */
+.oil-bar { height: 10px; border-radius: 5px; background: var(--rule); overflow: hidden; margin: 10px 0 6px; }
+.oil-bar i { display: block; height: 100%; border-radius: 5px; background: var(--good); }
+.oil-bar.warn i { background: var(--warn); } .oil-bar.bad i { background: var(--bad); }
+.pay-line.warn b { color: var(--warn); }
