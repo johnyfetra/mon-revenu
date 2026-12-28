@@ -2,7 +2,7 @@
   "outputDirectory": "public",
   "redirects": [
     {
-      "source": "/:path((?!api/).*)",
+      "source": "/:path((?!api/|sw\\.js).*)",
       "has": [{ "type": "host", "value": "mon-revenu.vercel.app" }],
       "missing": [{ "type": "header", "key": "user-agent", "value": ".*; wv\\).*" }],
       "destination": "https://revenu.johnyftr.com/:path",
