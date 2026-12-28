@@ -267,7 +267,10 @@ function wireToday(d) {
 const fixedList = (fixed) => fixed.map((f) => f.per === 'week' ? `<div class="row">
   <button class="chk ${f.paid ? 'on' : ''}" data-fx="${f.id}" data-paid="${f.paid ? 1 : 0}" aria-label="${f.paid ? 'Retirer le dernier paiement' : `Ajouter un paiement de ${money(f.weekly)}`}">${f.paid ? icon('check') : ''}</button>
   <div class="grow tap" data-fe="${f.id}">${esc(f.label)}<small>${money(f.weekly)} / semaine · ${f.payments} paiement${f.payments > 1 ? 's' : ''} ce mois</small><span class="bars env"><i style="width:${Math.min(100, Math.round((f.paidAmount / (f.target || 1)) * 100))}%"></i></span></div>
-  <span class="num ${f.paid ? 'mute' : ''}">${money(f.paidAmount)}<small class="mute"> / ${money(f.target)}</small></span></div>` : `<div class="row">
+  <span class="num ${f.paid ? 'mute' : ''}">${money(f.paidAmount)}<small class="mute"> / ${money(f.target)}</small></span></div>` : f.budget ? `<div class="row">
+  <button class="chk ${f.paid ? 'on' : ''}" data-fx="${f.id}" data-paid="0" aria-label="Payer le reste (${money(f.left)})">${f.paid ? icon('check') : ''}</button>
+  <div class="grow tap" data-fe="${f.id}">${esc(f.label)}<small>${f.left ? `reste ${money(f.left)} ce mois` : f.paidAmount > f.budget ? `dépassé de ${money(f.paidAmount - f.budget)}` : 'budget du mois atteint'} · ${f.payments} dépense${f.payments > 1 ? 's' : ''}</small><span class="bars env"><i style="width:${Math.min(100, Math.round((f.paidAmount / f.budget) * 100))}%"></i></span></div>
+  <span class="num ${f.paidAmount > f.budget ? 'bad' : f.paid ? 'mute' : ''}">${money(f.paidAmount)}<small class="mute"> / ${money(f.budget)}</small></span></div>` : `<div class="row">
   <button class="chk ${f.paid ? 'on' : ''}" data-fx="${f.id}" data-paid="${f.paid ? 1 : 0}" aria-label="${f.paid ? 'Marquer non payé' : 'Marquer payé'}">${f.paid ? icon('check') : ''}</button>
   <div class="grow tap" data-fe="${f.id}">${esc(f.label)}<small>${f.paid ? `payé le ${fdate(f.paid_date)}` : f.day ? `prévu le ${f.day}` : 'à payer ce mois'}</small></div>
   <span class="num ${f.paid ? 'mute' : ''}">${money(f.amount)}</span></div>`).join('');
@@ -440,9 +443,11 @@ async function renderBudget() {
   const h = d.health, tab = state.btab || 'inc';
   const monthly = inc.filter((i) => !i.once), once = inc.filter((i) => i.once);
   const cur = exp.filter((e) => !e.fixed_id), curTotal = cur.reduce((t, x) => t + x.amount, 0);
-  const envs = Object.fromEntries(d.fixed.filter((f) => f.per === 'week').map((f) => [f.id, f.label]));
+  const week = new Set(d.fixed.filter((f) => f.per === 'week').map((f) => f.id)), labels = Object.fromEntries(d.fixed.map((f) => [f.id, f.label]));
+  // dépenses du jour + celles imputées sur une fixe (carburant au fur et à mesure)
+  const envs = Object.fromEntries(exp.filter((x) => x.fixed_id && (x.imputed || week.has(x.fixed_id))).map((x) => [x.fixed_id, labels[x.fixed_id]]));
   const byDay = {};
-  for (const e of exp.filter((x) => !x.fixed_id || envs[x.fixed_id])) (byDay[e.date] ||= []).push(e);
+  for (const e of exp.filter((x) => !x.fixed_id || x.imputed || week.has(x.fixed_id))) (byDay[e.date] ||= []).push(e);
   const incRow = (i) => `<div class="row"><div class="grow">${esc(i.source)}${i.once ? `<small>${fdate(i.date)}</small>` : ''}</div><span class="num good">+${money(i.amount)}</span><button class="del" data-inc="${i.id}" aria-label="Supprimer">${icon('x')}</button></div>`;
   const bodies = {
     inc: `<div class="sec-head"><div><h2>Revenus du mois</h2><small class="mute">Tout ce qui entre ce mois : sources mensuelles, rentrées ponctuelles et versements des taxis.</small></div>
