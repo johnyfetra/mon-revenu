@@ -220,10 +220,18 @@ const savingPlan = (d) => {
 const todayLeftKpi = (h) => { const sub = `dépensé ${money(h.todaySpent)} sur ${money(h.dailyBudget)}`; return h.dailyBudget && h.todaySpent >= h.dailyBudget
   ? mkpi(h.todaySpent > h.dailyBudget ? 'Budget du jour dépassé' : 'Budget du jour atteint', h.todaySpent > h.dailyBudget ? '+' + money(h.todaySpent - h.dailyBudget) : money(0), sub, h.todaySpent > h.dailyBudget ? 'bad' : 'warn')
   : mkpi('Reste aujourd’hui', money(h.dailyBudget - h.todaySpent), sub, 'good'); };
+// Catégories d'une dépense courante (null = besoin) ; imprévu et épargne sont hors budget du jour
+const CATS = [['besoin', 'Besoin'], ['plaisir', 'Plaisir (resto, sortie…)'], ['imprevu', 'Imprévu'], ['epargne', 'Épargne (mis de côté)']];
+const ONEOFF = ['imprevu', 'epargne'];
+const catSelect = (cur) => `<select name="category" aria-label="Catégorie">${CATS.map(([k, l]) => `<option value="${k}" ${k === (cur || 'besoin') ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+const catTag = (c) => c && c !== 'besoin' ? `<small>${CATS.find(([k]) => k === c)?.[1].split(' (')[0]}${ONEOFF.includes(c) ? ' · hors budget du jour' : ''}</small>` : '';
+// Vue globale du mois : besoins (fixes compris), plaisirs, imprévus, épargne, et ce qui reste, en % du revenu
+const splitBlock = (h) => { const t = h.income || 1, r = (l, v, sub, cls = '') => `<div class="row"><div class="grow">${l}<small>${sub} · ${Math.round((v / t) * 100)} % du revenu</small><span class="bars"><i style="width:${Math.min(100, Math.round((v / t) * 100))}%"></i></span></div><span class="num ${cls}">${money(v)}</span></div>`;
+  return `<h2>Où va mon argent</h2>${r('Besoins', h.split.besoin, 'fixes + dépenses courantes')}${r('Plaisirs', h.split.plaisir, 'resto, sorties…', 'warn')}${r('Imprévus', h.split.imprevu, 'réparations, santé…', 'bad')}${r('Épargne', h.split.epargne, 'mis de côté', 'good')}${r('Pas encore dépensé', Math.max(0, h.left), 'disponible', h.left < 0 ? 'bad' : '')}`; };
 // Toutes les petites dépenses du jour, additionnées automatiquement.
 const todayBlock = (d) => `<div class="today">
   <div class="today-head"><span>Aujourd’hui · ${d.todayItems.filter((e) => !e.envelope).length} dépense${d.todayItems.filter((e) => !e.envelope).length > 1 ? 's' : ''}</span><b class="num ${d.health.todayHeavy ? 'bad' : ''}">${money(d.health.todaySpent)}</b></div>
-  ${d.todayItems.map((e) => `<div class="row sub tap" ${eeAttrs(e, today())}><div class="grow">${esc(e.note) || '—'}${e.envelope ? `<small>imputé sur « ${esc(e.envelope)} » · hors budget du jour</small>` : ''}</div><span class="num ${e.envelope ? 'mute' : ''}">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
+  ${d.todayItems.map((e) => `<div class="row sub tap" ${eeAttrs(e, today())}><div class="grow">${esc(e.note) || '—'}${e.envelope ? `<small>imputé sur « ${esc(e.envelope)} » · hors budget du jour</small>` : catTag(e.category)}</div><span class="num ${e.envelope || ONEOFF.includes(e.category) ? 'mute' : ''}">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
   ${(d.todayIncomes || []).map((i) => `<div class="row sub"><div class="grow">${esc(i.source)}<small>rentrée d’argent</small></div><span class="num good">+${money(i.amount)}</span><button class="del" data-inc="${i.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}
   ${d.health.dailyBudget ? `<small class="mute tap" data-budget>Budget du jour ${money(d.health.dailyBudget)} · ${d.health.todaySpent >= d.health.dailyBudget ? '' : `reste ${money(d.health.dailyBudget - d.health.todaySpent)}`}</small>${dayTag(d.health.todaySpent, d.health.dailyBudget)}` : ''}
 </div>`;
@@ -239,16 +247,17 @@ function wireToday(d) {
     f.note.placeholder = inc ? 'Description (vente, prime, petit travail…)' : 'Description (café, taxi-be, repas…)';
     $('button.full', f).innerHTML = `${icon('plus')} ${inc ? 'Ajouter la rentrée' : 'Ajouter la dépense'}`;
     $('button.full', f).classList.toggle('inc', inc);
+    f.category.hidden = inc;
   });
   f.onsubmit = safe(async (e) => {
     e.preventDefault();
     const x = formData(e.target);
     if (f.dataset.mode === 'inc') {
-      await api('/incomes', { body: { once: 1, source: x.note, amount: x.amount, date: today() } });
+      await api('/incomes', { body: { once: 1, source: x.note, amount: x.amount, date: x.date || today() } });
       toast(`+${money(x.amount)} ajouté au revenu du mois`);
     } else {
-      const r = await api('/expenses', { body: { ...x, date: today() } });
-      toast(r.envelope ? `${money(x.amount)} imputé sur « ${r.envelope} » (dépense fixe, hors budget du jour)` : `+${money(x.amount)} · total du jour ${money(d.health.todaySpent + Math.round(+x.amount))}`);
+      const date = x.date || today(), r = await api('/expenses', { body: { ...x, date } });
+      toast(r.envelope ? `${money(x.amount)} imputé sur « ${r.envelope} » (dépense fixe, hors budget du jour)` : date !== today() ? `+${money(x.amount)} noté le ${fdate(date)}` : `+${money(x.amount)} · total du jour ${money(d.health.todaySpent + Math.round(+x.amount))}`);
     }
     render();
   });
@@ -327,14 +336,15 @@ function restartForm(since) {
 // Modifier / supprimer une dépense (montant, description, date) ; l'imputation carburant est recalculée par le serveur
 function expenseForm(x) {
   sheet(`<form><h1>Modifier la dépense</h1>${numField('Montant', 'amount', `required min="1" value="${x.amount}"`)}${field('Description', 'note', `value="${esc(x.note)}" placeholder="Café, taxi-be, repas…"`)}${field('Date', 'date', `type="date" required value="${x.date}"`)}
+    ${x.fixed ? '' : `<div class="fld"><label>Catégorie</label>${catSelect(x.category)}</div>`}
     ${x.fixed ? '<small class="mute">Paiement d’une dépense fixe : il reste rattaché à cette fixe.</small>' : '<small class="mute">Une description qui commence par le nom d’une dépense fixe hebdo (ex. « Carburant ») l’impute dessus, hors budget du jour.</small>'}
     <button class="full">Enregistrer</button><button type="button" class="ghost full danger" id="delE">Supprimer la dépense</button></form>`,
   async (d) => { const r = await api('/expenses/' + x.id, { method: 'PUT', body: d }); closeSheet(); toast(r.envelope ? `Modifiée · imputée sur « ${r.envelope} »` : 'Dépense modifiée'); render(); });
   $('#delE').onclick = safe(async () => { if (await ask('Supprimer cette dépense ?', 'Les totaux seront recalculés.', 'Supprimer', true, 'trash', { label: x.note, amount: money(+x.amount) })) { await api('/expenses/' + x.id, { method: 'DELETE' }); closeSheet(); render(); } });
 }
 // attributs d'une ligne de dépense touchable (data-ee) : ouvre expenseForm
-const eeAttrs = (e, date = e.date) => `data-ee="${e.id}" data-amt="${e.amount}" data-note="${esc(e.note || '')}" data-date="${date}"${e.fixed_id && !e.envelope ? ' data-fixed="1"' : ''}`;
-const editExp = (e) => { const r = e.target.closest('[data-ee]'); if (!r) return false; const v = r.dataset; expenseForm({ id: v.ee, amount: v.amt, note: v.note, date: v.date, fixed: !!v.fixed }); return true; };
+const eeAttrs = (e, date = e.date) => `data-ee="${e.id}" data-amt="${e.amount}" data-note="${esc(e.note || '')}" data-date="${date}" data-cat="${e.category || ''}"${e.fixed_id && !e.envelope ? ' data-fixed="1"' : ''}`;
+const editExp = (e) => { const r = e.target.closest('[data-ee]'); if (!r) return false; const v = r.dataset; expenseForm({ id: v.ee, amount: v.amt, note: v.note, date: v.date, category: v.cat, fixed: !!v.fixed }); return true; };
 
 const rowDetail = (el) => { const r = el.closest('.row'); return r ? { label: r.querySelector('.grow')?.childNodes[0]?.textContent?.trim(), amount: r.querySelector('.num')?.textContent?.trim() } : null; };
 const delToday = async (e) => {
@@ -359,6 +369,8 @@ async function renderHome() {
     <form class="expq" id="quick" data-mode="exp">
       <input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" aria-label="Montant" required>
       <input name="note" placeholder="Description (café, taxi-be, repas…)" aria-label="Description" enterkeyhint="done">
+      ${catSelect()}
+      <input name="date" type="date" value="${today()}" max="${today()}" aria-label="Date" required>
       <button class="full">${icon('plus')} Ajouter la dépense</button>
     </form>
     ${todayBlock(d)}
@@ -367,6 +379,7 @@ async function renderHome() {
     <div class="scale"><span>${pct}% du revenu dépensé</span><span>jour ${h.elapsed}/${h.dim}</span></div>
     <h2>Le mois</h2>
     <div class="grid">${decisionKpis(h, d)}</div>
+    ${splitBlock(h)}
     ${savingPlan(d)}
     ${d.advice.length ? `<h2>À retenir <span>${d.advice.length}</span></h2>${d.advice.map((a) => `<div class="alert ${a.t}">${esc(a.m)}</div>`).join('')}` : ''}
     <h2>Dépenses par jour</h2>
@@ -390,7 +403,7 @@ async function renderHomeDesk() {
   const days = Array.from({ length: h.dim }, (_, i) => `${state.month}-${String(i + 1).padStart(2, '0')}`);
   const max = Math.max(1, h.dailyBudget * 1.15, ...days.map((x) => d.byDay[x] || 0));
   $('#app').innerHTML = `<header class="dhead"><div><span class="eyebrow">${fmonth(state.month)} · jour ${h.elapsed}/${h.dim}</span><h1>Bilan</h1></div>
-      <form class="quick" id="quick"><input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" required><input name="note" placeholder="Description"><button aria-label="Ajouter">${icon('plus')}</button></form>
+      <form class="quick" id="quick"><input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" required><input name="note" placeholder="Description">${catSelect()}<input name="date" type="date" value="${today()}" max="${today()}" aria-label="Date" required><button aria-label="Ajouter">${icon('plus')}</button></form>
       ${monthPicker()}</header>
     <div class="strip">
       <div class="kpi big"><small>Disponible</small><b class="${h.left < 0 ? 'bad' : ''}">${money(h.left)}</b><span class="sub">revenu − dépensé − fixes à payer</span><span class="verdict ${lc}">${lt}</span></div>
@@ -408,6 +421,7 @@ async function renderHomeDesk() {
         <div class="grid g4">${kpi('Épargne', h.savingRate + ' %', h.savingRate < 0 ? 'bad' : '')}${kpi('Aujourd’hui', money(h.todaySpent), h.todayHeavy ? 'bad' : '')}
           ${kpi('Taxis encaissé', money(d.taxiIncome))}${kpi('Retards taxis', money(d.fleet.arrears), d.fleet.arrears ? 'bad' : 'good')}</div>
         ${savingPlan(d)}
+        ${splitBlock(h)}
         <h2 style="margin-top:20px">À retenir <span>${d.advice.length}</span></h2>
         <div class="alerts">${d.advice.map((a) => `<div class="alert ${a.t}">${esc(a.m)}</div>`).join('') || empty('Rien à signaler.')}</div>
       </section></div>
@@ -451,8 +465,8 @@ async function renderBudget() {
     exp: `<div class="sec-head"><div><h2>Dépenses du jour</h2><small class="mute">Les petites dépenses courantes, regroupées par jour (hors dépenses fixes).</small></div>
         <div class="sec-act"><button class="acc" id="addExp">${icon('plus')} Dépense</button></div></div>
       <div class="row tap" data-budget><div class="grow">Budget du jour<small>${h.dailyBudgetChosen ? 'montant choisi · touchez pour changer' : 'automatique : (revenu − fixes) ÷ jours du mois · touchez pour choisir'}</small></div><span class="num">${money(h.dailyBudget)}</span><span class="mute">${icon('next')}</span></div>
-      ${Object.entries(byDay).map(([day, list]) => { const t = list.filter((x) => !x.fixed_id).reduce((s, x) => s + x.amount, 0); return `<h3>${fdate(day)} ${dayTag(t, h.dailyBudget)}<span class="${t > h.dailyBudget ? 'bad' : t === h.dailyBudget ? 'warn' : ''}">${money(t)}</span></h3>
-        ${list.map((e) => `<div class="row tap" ${eeAttrs({ ...e, envelope: !!envs[e.fixed_id] })}><div class="grow">${esc(e.note) || '—'}${e.skip_fixed ? '<small>à la place de la dépense fixe · supprimer pour la remettre</small>' : ''}${e.fixed_id ? `<small>imputé sur « ${esc(envs[e.fixed_id])} » · dépense fixe, hors budget du jour</small>` : ''}</div><span class="num ${e.fixed_id ? 'mute' : ''}">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}`; }).join('') || empty('Aucune dépense ce mois.')}`,
+      ${Object.entries(byDay).map(([day, list]) => { const t = list.filter((x) => !x.fixed_id && !ONEOFF.includes(x.category)).reduce((s, x) => s + x.amount, 0); return `<h3>${fdate(day)} ${dayTag(t, h.dailyBudget)}<span class="${t > h.dailyBudget ? 'bad' : t === h.dailyBudget ? 'warn' : ''}">${money(t)}</span></h3>
+        ${list.map((e) => `<div class="row tap" ${eeAttrs({ ...e, envelope: !!envs[e.fixed_id] })}><div class="grow">${esc(e.note) || '—'}${e.skip_fixed ? '<small>à la place de la dépense fixe · supprimer pour la remettre</small>' : ''}${e.fixed_id ? `<small>imputé sur « ${esc(envs[e.fixed_id])} » · dépense fixe, hors budget du jour</small>` : catTag(e.category)}</div><span class="num ${e.fixed_id || ONEOFF.includes(e.category) ? 'mute' : ''}">${money(e.amount)}</span><button class="del" data-exp="${e.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('')}`; }).join('') || empty('Aucune dépense ce mois.')}`,
   };
   $('#app').innerHTML = `${topBar('Budget', `<button class="ghost" id="cfg">${icon('edit')} Configuration</button>${monthPicker()}`)}
     <div class="sum">
@@ -461,6 +475,7 @@ async function renderBudget() {
       <div class="sum-c"><span class="sum-i acc">${icon('budget')}</span><small>Dépenses courantes</small><b>${money(curTotal)}</b><em>${money(h.dailyBudget)} / jour prévu</em></div>
       <div class="sum-c main"><span class="sum-i">${icon('home')}</span><small>Disponible</small><b class="${h.left < 0 ? 'bad' : ''}">${money(h.left)}</b><em>${h.daysCovered != null ? `tient ${fmt(h.daysCovered)} jours à ${money(h.dailyBudget)} / jour` : 'après fixes à payer'}</em></div>
     </div>
+    ${splitBlock(h)}
     ${isDesk() ? `<div class="bgrid">${BTABS.map(([k]) => `<section class="bsec b-${k}">${bodies[k]}</section>`).join('')}</div>` // grand écran : les 3 sections côte à côte
     : `<div class="seg big">${BTABS.map(([k, l]) => `<button type="button" data-bt="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
     <section class="bsec">${bodies[tab]}</section>`}`;
@@ -473,7 +488,7 @@ async function renderBudget() {
   on('#copyInc', safe(async () => { const r = await api('/incomes/copy', { body: { from: prevMonth(state.month), to: state.month } }); toast(`${r.copied} source(s) reprise(s)`); render(); }));
   on('#addFix', () => fixedForm());
   on('#cfg', safe(budgetConfig));
-  on('#addExp', () => sheet(`<form><h1>Dépense</h1>${numField('Montant', 'amount', 'required min="1"')}${field('Description', 'note', 'placeholder="Café, taxi-be, repas…"')}${field('Date', 'date', `type="date" value="${today()}" required`)}<button class="full">Ajouter</button></form>`,
+  on('#addExp', () => sheet(`<form><h1>Dépense</h1>${numField('Montant', 'amount', 'required min="1"')}${field('Description', 'note', 'placeholder="Café, taxi-be, repas…"')}${field('Date', 'date', `type="date" value="${today()}" required`)}<div class="fld"><label>Catégorie</label>${catSelect()}</div><button class="full">Ajouter</button></form>`,
     async (x) => { const r = await api('/expenses', { body: x }); closeSheet(); if (r.envelope) toast(`Imputé sur « ${r.envelope} » (dépense fixe, hors budget du jour)`); render(); }));
   $('#app').onclick = safe(async (e) => {
     const t = e.target.closest('[data-bt]'); if (t) { state.btab = t.dataset.bt; return render(); }
@@ -490,9 +505,11 @@ async function renderBudget() {
 
 // Période de la semaine en cours : « 21–27 déc. »
 const weekLabel = (s) => s.weeks ? `semaine du ${fdate(s.weekStart)} au ${fdate(s.weekEnd)}` : '';
-const statusBadge = (s) => s.arrears > 0 ? `<span class="badge bad">Retard ${money(s.arrears)}</span>` : s.balance < 0
-  ? `<span class="badge bad">Doit ${money(-s.balance)}</span>`
+const statusBadge = (s) => s.balance < 0
+  ? `<span class="badge bad">Doit ${money(-s.balance)}</span>${s.arrears > 0 ? `<small class="bad">dont retard ${money(s.arrears)}</small>` : ''}`
   : `<span class="badge good">${s.balance > 0 ? 'Avance ' + money(s.balance) : 'Soldé'}</span>`;
+// Historique des semaines non payées (cumulées), la plus ancienne en premier
+const unpaidList = (s) => s.unpaidWeeks?.length ? `<h2>Semaines non payées <span>${s.unpaidWeeks.length}</span></h2>${s.unpaidWeeks.map((w) => `<div class="row"><div class="grow">Semaine du ${fdate(w.start)} au ${fdate(w.end)}<small class="${w.current ? 'mute' : 'bad'}">${w.current ? 'semaine en cours' : 'en retard'}${w.left < w.due ? ` · payé ${money(w.due - w.left)} sur ${money(w.due)}` : ''}</small></div><span class="num bad">${money(w.left)}</span></div>`).join('')}` : '';
 const oilBadge = (v) => v.status.oil?.due ? '<span class="badge warn">Vidange</span>' : '';
 // Photo optionnelle : réduite à 480 px (JPEG) dans le navigateur avant envoi.
 const thumb = (src, fallback) => src ? `<img class="ph" src="${esc(src)}" alt="">` : fallback;
@@ -647,7 +664,7 @@ function vehicleDetail(v) {
   sheet(`<div class="vd"><div class="vd-l"><div class="bar"><div class="taxi" style="border:0;padding:0;flex:1;cursor:default"><div class="ic">${thumb(v.photo, icon(v.type))}</div><div><h1>${esc(v.name)}${plate(v)}</h1><small class="mute">${v.driver_photo ? `<img class="ph mini" src="${esc(v.driver_photo)}" alt="">` : ''}${esc(v.driver_name || 'Sans conducteur')}${v.model ? ' · ' + esc(v.model) : ''}</small></div></div><button class="ghost" id="edit">Modifier</button></div>
     ${hero(s.balance < 0 ? 'Reste à payer cette semaine' : s.balance > 0 ? 'Avance' : 'Semaine réglée', Math.abs(s.balance), s.balance < 0 ? (s.arrears ? 'bad' : 'warn') : 'good')}
       <span class="mute">${weekLabel(s)} · ${money(v.weekly_amount)}/sem.${promoTag(s)}${s.lastPayment ? ` · dernier versement ${fdate(s.lastPayment)}` : ''}</span></div>
-    <div class="grid grid3">${kpi(`Dû · ${s.weeks} sem.`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.arrears ? money(s.arrears) : '—', s.arrears ? 'bad' : '')}</div>${maintNote(s)}
+    <div class="grid grid3">${kpi(`Dû · ${s.weeks} sem.`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.arrears ? money(s.arrears) : '—', s.arrears ? 'bad' : '')}</div>${maintNote(s)}${unpaidList(s)}
     <form class="quick" id="pay" style="margin-top:12px"><input name="amount" type="number" inputmode="numeric" placeholder="Versement reçu" required><input name="date" type="date" value="${today()}"><button aria-label="Ajouter">${icon('plus')}</button></form>
     <h2>Versements <span>${v.payments.length}</span></h2>${v.payments.map((p) => `<div class="row"><div class="grow">${fdate(p.date)}${p.contest_reason ? `<small class="bad">« ${esc(p.contest_reason)} »</small>` : ''}</div>${payStat(p)}<span class="num">${money(p.amount)}</span>${p.confirmed === 1 ? '' : `<button class="del" data-pe="${p.id}" aria-label="Modifier">${icon('edit')}</button>`}<button class="del" data-p="${p.id}" aria-label="Supprimer">${icon('x')}</button></div>`).join('') || empty('Aucun versement.')}
     </div><div class="vd-r">
@@ -924,6 +941,7 @@ function driverHome(vs) {
       ${s.debtLeft ? `<div class="pay-line bad tap" data-go="debts"><span>Dettes à rembourser ›</span><b>${money(s.debtLeft)}</b></div>` : ''}
       ${s.pastLeft || s.debtLeft ? `<div class="pay-line bad total"><span>Total à payer</span><b>${money(total)}</b></div>` : ''}
       <small class="mute">${weekLabel(s)} · ${money(v.weekly_amount)}/sem.${promoTag(s)}</small>
+      ${unpaidList(s)}
     </section>`; }).join('') || empty('Aucun véhicule assigné.')}`;
 }
 function driverDebts(vs) {
@@ -941,7 +959,7 @@ function driverMoto(vs) {
     <div class="bar"><button class="ghost" data-dm="${v.id}" data-k="piece">${icon('plus')} Pièce / réparation</button></div>
     ${v.maint.map((m) => maintRow(m, false, v)).join('')}
     <h2>Mes versements <span>${v.payments.length}</span></h2>
-    <div class="grid grid3">${kpi(`Dû · ${s.weeks} sem.`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.arrears ? money(s.arrears) : '—', s.arrears ? 'bad' : '')}</div>${maintNote(s)}
+    <div class="grid grid3">${kpi(`Dû · ${s.weeks} sem.`, money(s.due))}${kpi('Payé', money(s.paid), 'good')}${kpi('Retard', s.arrears ? money(s.arrears) : '—', s.arrears ? 'bad' : '')}</div>${maintNote(s)}${unpaidList(s)}
     ${v.payments.map(payRow).join('') || empty('Aucun versement.')}
   </section>`; }).join('') || empty('Aucun véhicule assigné.');
 }

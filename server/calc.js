@@ -63,6 +63,15 @@ export function vehicleStatus(v, payments, today, maint = [], loans = [], promos
   const weekPaid = Math.max(0, (weekDue.at(-1) || 0) - weekLeft); // déjà couvert sur la semaine en cours
   const daily = v.weekly_amount / 7;
   const lateDays = arrears > 0 && daily > 0 ? Math.ceil(arrears / daily) : 0;
+  // semaines pas (entièrement) payées, de la plus ancienne à la plus récente : même ordre que pastLeft / weekLeft
+  // (l'argent couvre d'abord les semaines passées, puis les dettes, puis la semaine en cours)
+  let pool = paid;
+  const unpaidWeeks = weekDue.map((d, i) => {
+    if (i === weeks - 1) pool = Math.max(0, pool - owed - l.owed);
+    const left = d - Math.min(d, Math.max(0, pool)); pool -= d;
+    const start = addDays(v.start_date, i * 7);
+    return { start, end: addDays(start, 6), due: d, left, current: i === weeks - 1 };
+  }).filter((w) => w.left > 0);
   const lastPayment = payments.map((p) => p.date).sort().at(-1) || null;
   // sérieux = rythme réel : payé / dû au prorata des jours (pas pénalisé en début de semaine)
   const pace = Math.round(((weekDue.at(-1) ?? v.weekly_amount) * days) / 7) + owed + l.owed;
@@ -83,7 +92,7 @@ export function vehicleStatus(v, payments, today, maint = [], loans = [], promos
       daysLeft: byDate ? v.oil_interval_days - daysSince : null, // < 0 : date dépassée
     };
   }
-  return { days, weeks, weekStart, weekEnd, weekDaysLeft, rent, discount, due, paid, balance, arrears, pastLeft, debtLeft, weekLeft, weekPaid, lateDays, lastPayment, score, oil, maintCredit: credit, maintOwed: owed, loanCredit: l.credit, loanOwed: l.owed };
+  return { days, weeks, weekStart, weekEnd, weekDaysLeft, rent, discount, due, paid, balance, arrears, pastLeft, debtLeft, weekLeft, weekPaid, unpaidWeeks, lateDays, lastPayment, score, oil, maintCredit: credit, maintOwed: owed, loanCredit: l.credit, loanOwed: l.owed };
 }
 
 // level : ok | attention (projection > 80% revenu) | lourd (projection > revenu ou déjà dépassé)
@@ -93,6 +102,10 @@ export function vehicleStatus(v, payments, today, maint = [], loans = [], promos
 // - firstDay : jour du « nouveau départ » dans ce mois (moyenne et budget du jour comptés à partir de ce jour).
 // « Reste » = revenu − dépensé − fixes pas encore payées. Moyenne, projection et budget du jour portent sur les
 // dépenses courantes (hors fixes), les fixes sont ajoutées une fois à la projection.
+// Catégorie d'une dépense courante : besoin (défaut), plaisir (resto, sortie…), imprévu, épargne (argent mis de côté).
+// Imprévus et épargne sortent du budget du jour (comptés une fois, comme les fixes) pour ne pas fausser la moyenne.
+export const CATS = ['besoin', 'plaisir', 'imprevu', 'epargne'];
+const oneOff = (e) => e.category === 'imprevu' || e.category === 'epargne';
 export function budgetHealth(income, expenses, month, today, { fixed = [], dailyBudget: chosen = 0, invest = 0, firstDay = 1 } = {}) {
   const [y, m] = month.split('-').map(Number);
   const dim = new Date(y, m, 0).getDate();
@@ -100,13 +113,17 @@ export function budgetHealth(income, expenses, month, today, { fixed = [], daily
   const elapsed = current ? Number(today.slice(8, 10)) : dim;
   const span = dim - firstDay + 1, counted = Math.max(0, elapsed - firstDay + 1); // jours suivis dans le mois
   const spent = sum(expenses);
-  const variable = expenses.filter((e) => !e.fixed_id);
+  const loose = expenses.filter((e) => !e.fixed_id);
+  const variable = loose.filter((e) => !oneOff(e)), extra = sum(loose.filter(oneOff));
   const varSpent = sum(variable);
+  const cat = (c) => sum(loose.filter((e) => (e.category || 'besoin') === c));
   // paidAmount : déjà payé sur la fixe (une enveloppe hebdo peut être payée en partie) ; sinon tout ou rien selon paid
   const fixedTotal = sum(fixed), fixedPaid = fixed.reduce((t, f) => t + Math.min(f.amount, f.paidAmount ?? (f.paid ? f.amount : 0)), 0), fixedUnpaid = fixedTotal - fixedPaid;
+  // vue globale : besoins = fixes du mois + dépenses courantes « besoin »
+  const split = { besoin: fixedTotal + cat('besoin'), plaisir: cat('plaisir'), imprevu: cat('imprevu'), epargne: cat('epargne') };
   const avgDaily = counted ? varSpent / counted : 0;
   // invest : achats de marchandise du mois (commerce), comptés une fois comme les fixes
-  const projected = (current ? Math.round(fixedTotal + avgDaily * span) : spent + fixedUnpaid) + invest;
+  const projected = (current ? Math.round(fixedTotal + avgDaily * span) + extra : spent + fixedUnpaid) + invest;
   const dailyBudget = chosen > 0 ? chosen : Math.max(0, (income - fixedTotal) / span);
   const todaySpent = sum(variable.filter((e) => e.date === today));
   const remainingDays = dim - elapsed;
@@ -116,7 +133,7 @@ export function budgetHealth(income, expenses, month, today, { fixed = [], daily
   else if (projected > income * 0.8) level = 'attention';
   const db = Math.round(dailyBudget);
   return {
-    income, spent, left, projected, level, dim, elapsed, fixedTotal, fixedPaid, fixedUnpaid, invest, varSpent,
+    income, spent, left, projected, level, split, dim, elapsed, fixedTotal, fixedPaid, fixedUnpaid, invest, varSpent,
     remainingDays: current ? remainingDays : 0,
     // épargne à la fin du mois si le budget du jour est respecté chaque jour restant (aujourd'hui : ce qui reste du budget)
     endSaving: current ? left - Math.max(0, db - todaySpent) - db * remainingDays : left,

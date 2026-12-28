@@ -10,7 +10,7 @@ const category = (note) => (String(note || '').trim().toLowerCase().normalize('N
 // months : données de monthData(), du plus ancien au mois en cours (dernier). fleet : { weekly, arrears, late }.
 export function analyze(months, today, fleet = { weekly: 0, arrears: 0, late: 0 }) {
   const cur = months.at(-1), h = cur.health, db = h.dailyBudget;
-  const variable = cur.expenses.filter((e) => !e.fixed_id);
+  const variable = cur.expenses.filter((e) => !e.fixed_id && e.category !== 'imprevu' && e.category !== 'epargne'); // comme le budget du jour
 
   // Discipline : jours suivis (depuis le nouveau départ ou le 1er) où les dépenses courantes restent dans le budget du jour
   const first = cur.since || `${cur.month}-01`, days = [];
@@ -67,7 +67,7 @@ export function analyze(months, today, fleet = { weekly: 0, arrears: 0, late: 0 
   return {
     month: cur.month, since: cur.since, today, score, disciplinePct, streak, trackedDays: days.length, overDays,
     available: h.left, income: h.income, fixedUnpaid: h.fixedUnpaid, fixedTotal: h.fixedTotal, dailyBudget: db,
-    todaySpent: h.todaySpent, varSpent: varTotal, paceGap: h.paceGap, endSaving: h.endSaving, savingRate,
+    split: h.split, todaySpent: h.todaySpent, varSpent: varTotal, paceGap: h.paceGap, endSaving: h.endSaving, savingRate,
     daysCovered: h.daysCovered, typicalSaving, yearlySaving: typicalSaving * 12, monthlyIncome: monthly, taxisPerMonth: taxis,
     avgSaving, history, topCategories, alerts, good, fleetArrears: fleet.arrears, remainingDays: h.remainingDays,
     categories, byDay, sources: cur.sources.map(({ source, amount, once }) => ({ source, amount, once: !!once })),

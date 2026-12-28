@@ -10,6 +10,7 @@ test('taxi: dû proratisé, reste et retard', () => {
   assert.equal(s.balance, -80000); // reste à payer d'ici la fin de la semaine 2
   assert.equal(s.arrears, 10000); // semaine 1 (70 000) pas entièrement payée
   assert.equal(s.lateDays, 1);
+  assert.deepEqual(s.unpaidWeeks.map((w) => [w.start, w.left, w.current]), [['2026-12-01', 10000, false], ['2026-12-08', 70000, true]]);
   assert.equal(s.lastPayment, '2026-12-06');
   assert.equal(s.oil.due, true);
   assert.equal(s.oil.nextKm, 2000);
@@ -172,4 +173,15 @@ test('taxi conducteur: semaine en cours, semaines passées et dettes séparées'
   assert.equal(t.pastLeft, 0);
   assert.equal(t.debtLeft, 0);
   assert.equal(t.weekLeft, 50000);
+});
+
+test('budget: plaisirs, imprévus et épargne', () => {
+  const ex = [{ date: '2026-12-01', amount: 10000 }, { date: '2026-12-02', amount: 30000, category: 'plaisir' },
+    { date: '2026-12-03', amount: 50000, category: 'imprevu' }, { date: '2026-12-10', amount: 100000, category: 'epargne' }];
+  const h = budgetHealth(1000000, ex, '2026-12', '2026-12-10', { fixed: [{ amount: 200000, paid: false }] });
+  assert.deepEqual(h.split, { besoin: 210000, plaisir: 30000, imprevu: 50000, epargne: 100000 });
+  assert.equal(h.varSpent, 40000); // imprévu et épargne hors budget du jour
+  assert.equal(h.todaySpent, 0);
+  assert.equal(h.left, 1000000 - 190000 - 200000);
+  assert.equal(h.projected, 200000 + 4000 * 31 + 150000);
 });

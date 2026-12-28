@@ -2,7 +2,7 @@ import express from 'express';
 import pg from 'pg';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { vehicleStatus, budgetHealth, ownerPart, commerceStats } from './calc.js';
+import { vehicleStatus, budgetHealth, ownerPart, commerceStats, CATS } from './calc.js';
 import { analyze, fallbackReply, SYSTEM_PROMPT } from './coach.js';
 import { mcpRoute } from './mcp.js';
 
@@ -71,6 +71,8 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS contest_reason TEXT;
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS noted TEXT;
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS auto_ok INTEGER;
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
+-- besoin | plaisir | imprevu | epargne (null = besoin)
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS category TEXT;
 `;
 // Une fois par démarrage (chaque instance serverless) ; IF NOT EXISTS = sans effet si déjà fait.
 let ready;
@@ -222,12 +224,13 @@ A.post('/incomes/copy', async (req, res) => {
 A.delete('/incomes/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM incomes WHERE id=?', int(req.params.id))) }));
 
 A.get('/expenses', async (req, res) => res.json(await q('SELECT * FROM expenses WHERE substr(date,1,7)=? AND date>=? ORDER BY date DESC, id DESC', req.query.month, (await startOf(req.query.month)).since)));
+const catOf = (c) => CATS.includes(c) && c !== 'besoin' ? c : null;
 A.post('/expenses', async (req, res) => {
   const date = req.body.date || today(), amount = int(req.body.amount);
   if (!isDate(date) || !(amount > 0)) return bad(res, 'Date et montant requis');
   // carburant & co : imputé sur l'enveloppe hebdo (compté en fixe, pas dans le budget du jour) ; fixed_id: 0 = forcer une dépense du jour
   const env = req.body.fixed_id === 0 || req.body.fixed_id === '0' ? null : await envelopeFor(req.body.note, date);
-  const e = await one('INSERT INTO expenses (date,amount,note,fixed_id) VALUES (?,?,?,?) RETURNING *', date, amount, req.body.note || '', env?.id ?? null);
+  const e = await one('INSERT INTO expenses (date,amount,note,fixed_id,category) VALUES (?,?,?,?,?) RETURNING *', date, amount, req.body.note || '', env?.id ?? null, catOf(req.body.category));
   res.json({ ...e, envelope: env?.label ?? null });
 });
 // Modifier une dépense : paiement d'une fixe mensuelle = reste rattaché à sa fixe ; sinon l'imputation sur une enveloppe
@@ -239,7 +242,7 @@ A.put('/expenses/:id', async (req, res) => {
   if (!e) return bad(res, 'Dépense introuvable', 404);
   const env = e.fixed_id && e.per !== 'week' ? null : await envelopeFor(note, date);
   const fixedId = e.fixed_id && e.per !== 'week' ? e.fixed_id : env?.id ?? null;
-  res.json({ ...(await one('UPDATE expenses SET date=?, amount=?, note=?, fixed_id=? WHERE id=? RETURNING *', date, amount, note, fixedId, id)), envelope: env?.label ?? null });
+  res.json({ ...(await one('UPDATE expenses SET date=?, amount=?, note=?, fixed_id=?, category=? WHERE id=? RETURNING *', date, amount, note, fixedId, catOf(req.body.category), id)), envelope: env?.label ?? null });
 });
 A.delete('/expenses/:id', async (req, res) => res.json({ ok: !!(await run('DELETE FROM expenses WHERE id=?', int(req.params.id))) }));
 
@@ -610,7 +613,7 @@ async function monthData(month) {
   const { since, inc } = await startOf(month);
   const [sources, expenses, { s: taxiIncome }, fixed, dailyBudget, { s: salesIncome }, { s: invest }] = await Promise.all([
     q(`SELECT source, amount, coalesce(once,0) AS once FROM incomes WHERE ${INC_SINCE}`, month, since, inc),
-    q('SELECT date, amount, note, fixed_id FROM expenses WHERE substr(date,1,7)=? AND date>=?', month, since),
+    q('SELECT date, amount, note, fixed_id, category FROM expenses WHERE substr(date,1,7)=? AND date>=?', month, since),
     one('SELECT coalesce(sum(amount),0) s FROM payments WHERE substr(date,1,7)=? AND date>=?', month, since),
     fixedOf(month, since),
     dailyOf(month),
@@ -667,13 +670,13 @@ A.get('/dashboard', async (req, res) => {
   const month = isMonth(req.query.month) ? req.query.month : today().slice(0, 7);
   const [{ since, sources, expenses, taxiIncome, salesIncome, fixed, health }, todayItems, todayIncomes, rows] = await Promise.all([
     monthData(month),
-    q("SELECT e.id, e.amount, e.note, f.label AS envelope FROM expenses e LEFT JOIN fixed_expenses f ON f.id=e.fixed_id WHERE e.date=? AND (e.fixed_id IS NULL OR f.per='week') ORDER BY e.id DESC", today()),
+    q("SELECT e.id, e.amount, e.note, e.category, f.label AS envelope FROM expenses e LEFT JOIN fixed_expenses f ON f.id=e.fixed_id WHERE e.date=? AND (e.fixed_id IS NULL OR f.per='week') ORDER BY e.id DESC", today()),
     q('SELECT id, amount, source FROM incomes WHERE date=? AND once=1 ORDER BY id DESC', today()),
     q(vehiclesQuery),
   ]);
 
   const byDay = {};
-  for (const e of expenses) if (!e.fixed_id) byDay[e.date] = (byDay[e.date] || 0) + e.amount; // graphique : dépenses courantes
+  for (const e of expenses) if (!e.fixed_id && e.category !== 'imprevu' && e.category !== 'epargne') byDay[e.date] = (byDay[e.date] || 0) + e.amount; // graphique : dépenses courantes
   const full = await withStatus(rows), vehicles = full.map(({ payments, maint, loans, promos, photo, driver_photo, ...v }) => v);
   const fleet = {
     count: vehicles.length,

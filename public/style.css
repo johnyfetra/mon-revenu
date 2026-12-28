@@ -918,3 +918,4 @@ body:not(.desk) .sheet-body .dlg-item { margin: 12px 0 0; }
 .oil-bar i { display: block; height: 100%; border-radius: 5px; background: var(--good); }
 .oil-bar.warn i { background: var(--warn); } .oil-bar.bad i { background: var(--bad); }
 .pay-line.warn b { color: var(--warn); }
+.quick select { flex: 0 0 auto; width: auto; border: 0; background-color: transparent; border-left: 1px solid var(--rule); }
