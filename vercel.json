@@ -1,5 +1,14 @@
 {
   "outputDirectory": "public",
+  "redirects": [
+    {
+      "source": "/:path((?!api/).*)",
+      "has": [{ "type": "host", "value": "mon-revenu.vercel.app" }],
+      "missing": [{ "type": "header", "key": "user-agent", "value": ".*; wv\\).*" }],
+      "destination": "https://revenu.johnyftr.com/:path",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",
