@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { vehicleStatus, budgetHealth, commerceStats } from './calc.js';
 
 test('taxi: dû proratisé, reste et retard', () => {
-  const v = { type: 'moto', start_date: '2026-12-01', weekly_amount: 70000, current_km: 1900, last_oil_km: 0, oil_interval_km: 2000 };
-  const s = vehicleStatus(v, [{ date: '2026-12-03', amount: 30000 }, { date: '2026-12-06', amount: 30000 }], '2026-12-14');
+  const v = { type: 'moto', start_date: '2026-11-30', weekly_amount: 70000, current_km: 1900, last_oil_km: 0, oil_interval_km: 2000 };
+  const s = vehicleStatus(v, [{ date: '2026-12-03', amount: 30000 }, { date: '2026-12-06', amount: 30000 }], '2026-12-13');
   assert.equal(s.due, 140000); // 14 jours = 2 semaines
   assert.equal(s.paid, 60000);
   assert.equal(s.balance, -80000); // reste à payer d'ici la fin de la semaine 2
   assert.equal(s.arrears, 10000); // semaine 1 (70 000) pas entièrement payée
   assert.equal(s.lateDays, 1);
-  assert.deepEqual(s.unpaidWeeks.map((w) => [w.start, w.left, w.current]), [['2026-12-01', 10000, false], ['2026-12-08', 70000, true]]);
+  assert.deepEqual(s.unpaidWeeks.map((w) => [w.start, w.left, w.current]), [['2026-11-30', 10000, false], ['2026-12-07', 70000, true]]);
   assert.equal(s.lastPayment, '2026-12-06');
   assert.equal(s.oil.due, true);
   assert.equal(s.oil.nextKm, 2000);
@@ -18,7 +18,7 @@ test('taxi: dû proratisé, reste et retard', () => {
 });
 
 test('taxi: tout payé', () => {
-  const s = vehicleStatus({ type: 'velo', start_date: '2026-12-01', weekly_amount: 7000 }, [{ date: '2026-12-07', amount: 7000 }], '2026-12-07');
+  const s = vehicleStatus({ type: 'velo', start_date: '2026-11-30', weekly_amount: 7000 }, [{ date: '2026-12-06', amount: 7000 }], '2026-12-06');
   assert.equal(s.balance, 0);
   assert.equal(s.lateDays, 0);
   assert.equal(s.oil, null);
@@ -46,23 +46,23 @@ test('vidange: date prochaine et alerte à 3 jours', () => {
 });
 
 test('entretien partagé : vidange 50/50 payée par le conducteur, pièce payée par moi', () => {
-  const v = { type: 'moto', start_date: '2026-12-01', weekly_amount: 70000 };
+  const v = { type: 'moto', start_date: '2026-11-30', weekly_amount: 70000 };
   const pay = [{ date: '2026-12-05', amount: 40000 }];
   // 7 jours = 70 000 dû ; vidange 20 000 payée par le conducteur, partagée 50/50 -> 10 000 déduits
-  let s = vehicleStatus(v, pay, '2026-12-07', [{ cost: 20000, owner_share: 50, paid_by: 'driver' }]);
+  let s = vehicleStatus(v, pay, '2026-12-06', [{ cost: 20000, owner_share: 50, paid_by: 'driver' }]);
   assert.equal(s.due, 70000);
   assert.equal(s.paid, 50000);
   assert.equal(s.balance, -20000);
   // pièce 30 000 payée par moi, conducteur 100 % -> il doit 30 000 de plus
-  s = vehicleStatus(v, pay, '2026-12-07', [{ cost: 30000, owner_share: 0, paid_by: 'owner' }]);
+  s = vehicleStatus(v, pay, '2026-12-06', [{ cost: 30000, owner_share: 0, paid_by: 'owner' }]);
   assert.equal(s.due, 100000);
   // déclarée par le conducteur, pas encore validée -> rien
-  s = vehicleStatus(v, pay, '2026-12-07', [{ cost: 20000, owner_share: 50, paid_by: 'driver', by_driver: 1, confirmed: null }]);
+  s = vehicleStatus(v, pay, '2026-12-06', [{ cost: 20000, owner_share: 50, paid_by: 'driver', by_driver: 1, confirmed: null }]);
   assert.equal(s.paid, 40000);
 });
 
 test('entretien : chacun a payé sa part, rien à régler', () => {
-  const s = vehicleStatus({ type: 'moto', start_date: '2026-12-01', weekly_amount: 70000 }, [], '2026-12-07', [{ cost: 40000, owner_share: 50, paid_by: 'each' }]);
+  const s = vehicleStatus({ type: 'moto', start_date: '2026-11-30', weekly_amount: 70000 }, [], '2026-12-06', [{ cost: 40000, owner_share: 50, paid_by: 'each' }]);
   assert.equal(s.due, 70000);
   assert.equal(s.paid, 0);
 });
@@ -161,15 +161,15 @@ test('budget: enveloppe carburant payée chaque semaine, sans double compte', ()
 });
 
 test('taxi conducteur: semaine en cours, semaines passées et dettes séparées', () => {
-  const v = { type: 'velo', start_date: '2026-12-01', weekly_amount: 70000 };
+  const v = { type: 'velo', start_date: '2026-11-30', weekly_amount: 70000 };
   // semaine 1 payée à moitié, prêt 20 000, on est en semaine 2
-  const s = vehicleStatus(v, [{ date: '2026-12-03', amount: 35000 }], '2026-12-10', [], [{ kind: 'pret', amount: 20000 }]);
+  const s = vehicleStatus(v, [{ date: '2026-12-03', amount: 35000 }], '2026-12-09', [], [{ kind: 'pret', amount: 20000 }]);
   assert.equal(s.pastLeft, 35000);
   assert.equal(s.debtLeft, 20000);
   assert.equal(s.weekLeft, 70000);
   assert.equal(s.pastLeft + s.debtLeft + s.weekLeft, -s.balance);
   // semaine passée soldée, prêt remboursé en partie, semaine en cours commencée
-  const t = vehicleStatus(v, [{ date: '2026-12-03', amount: 80000 }, { date: '2026-12-09', amount: 30000 }], '2026-12-10', [], [{ kind: 'pret', amount: 20000 }]);
+  const t = vehicleStatus(v, [{ date: '2026-12-03', amount: 80000 }, { date: '2026-12-09', amount: 30000 }], '2026-12-09', [], [{ kind: 'pret', amount: 20000 }]);
   assert.equal(t.pastLeft, 0);
   assert.equal(t.debtLeft, 0);
   assert.equal(t.weekLeft, 50000);
@@ -184,4 +184,12 @@ test('budget: plaisirs, imprévus et épargne', () => {
   assert.equal(h.todaySpent, 0);
   assert.equal(h.left, 1000000 - 190000 - 200000);
   assert.equal(h.projected, 200000 + 4000 * 31 + 150000);
+});
+
+test('taxi: semaines du lundi au dimanche, contrat commencé un mardi', () => {
+  const s = vehicleStatus({ type: 'moto', start_date: '2026-12-22', weekly_amount: 75000 }, [], '2026-12-28');
+  assert.equal(s.weekStart, '2026-12-28');
+  assert.equal(s.due, 150000);
+  assert.equal(s.arrears, 75000);
+  assert.deepEqual(s.unpaidWeeks.map((w) => w.start), ['2026-12-21', '2026-12-28']);
 });

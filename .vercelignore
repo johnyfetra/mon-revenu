@@ -3,3 +3,4 @@ scripts
 *.db*
 .env*
 www
+.serena
