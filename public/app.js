@@ -224,6 +224,9 @@ const todayLeftKpi = (h) => { const sub = `dépensé ${money(h.todaySpent)} sur 
 const CATS = [['besoin', 'Besoin'], ['plaisir', 'Plaisir (resto, sortie…)'], ['imprevu', 'Imprévu'], ['epargne', 'Épargne (mis de côté)']];
 const ONEOFF = ['imprevu', 'epargne'];
 const catSelect = (cur) => `<select name="category" aria-label="Catégorie">${CATS.map(([k, l]) => `<option value="${k}" ${k === (cur || 'besoin') ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+// « Payé sur » : imputer la dépense sur une dépense fixe (carburant au fur et à mesure). Ajout : vide = d'après la description ;
+// modification : 0 = la détacher (dépense du jour)
+const fixSelect = (cur, edit) => (state.fixed || []).length ? `<select name="fixed_id" aria-label="Payé sur"><option value="${edit ? 0 : ''}">Dépense du jour</option>${state.fixed.map((f) => `<option value="${f.id}" ${f.id == cur ? 'selected' : ''}>Sur la dépense fixe « ${esc(f.label)} »</option>`).join('')}</select>` : '';
 const catTag = (c) => c && c !== 'besoin' ? `<small>${CATS.find(([k]) => k === c)?.[1].split(' (')[0]}${ONEOFF.includes(c) ? ' · hors budget du jour' : ''}</small>` : '';
 // Vue globale du mois : besoins (fixes compris), plaisirs, imprévus, épargne, et ce qui reste, en % du revenu
 const splitBlock = (h) => { const t = h.income || 1, r = (l, v, sub, cls = '') => `<div class="row"><div class="grow">${l}<small>${sub} · ${Math.round((v / t) * 100)} % du revenu</small><span class="bars"><i style="width:${Math.min(100, Math.round((v / t) * 100))}%"></i></span></div><span class="num ${cls}">${money(v)}</span></div>`;
@@ -247,7 +250,7 @@ function wireToday(d) {
     f.note.placeholder = inc ? 'Description (vente, prime, petit travail…)' : 'Description (café, taxi-be, repas…)';
     $('button.full', f).innerHTML = `${icon('plus')} ${inc ? 'Ajouter la rentrée' : 'Ajouter la dépense'}`;
     $('button.full', f).classList.toggle('inc', inc);
-    f.category.hidden = inc;
+    f.category.hidden = inc; if (f.fixed_id) f.fixed_id.hidden = inc;
   });
   f.onsubmit = safe(async (e) => {
     e.preventDefault();
@@ -339,15 +342,15 @@ function restartForm(since) {
 // Modifier / supprimer une dépense (montant, description, date) ; l'imputation carburant est recalculée par le serveur
 function expenseForm(x) {
   sheet(`<form><h1>Modifier la dépense</h1>${numField('Montant', 'amount', `required min="1" value="${x.amount}"`)}${field('Description', 'note', `value="${esc(x.note)}" placeholder="Café, taxi-be, repas…"`)}${field('Date', 'date', `type="date" required value="${x.date}"`)}
-    ${x.fixed ? '' : `<div class="fld"><label>Catégorie</label>${catSelect(x.category)}</div>`}
+    ${x.fixed ? '' : `<div class="fld"><label>Catégorie</label>${catSelect(x.category)}</div>${state.fixed?.length ? `<div class="fld"><label>Payé sur</label>${fixSelect(x.fid, true)}</div>` : ''}`}
     ${x.fixed ? '<small class="mute">Paiement d’une dépense fixe : il reste rattaché à cette fixe.</small>' : '<small class="mute">Une description qui commence par le nom d’une dépense fixe hebdo (ex. « Carburant ») l’impute dessus, hors budget du jour.</small>'}
     <button class="full">Enregistrer</button><button type="button" class="ghost full danger" id="delE">Supprimer la dépense</button></form>`,
   async (d) => { const r = await api('/expenses/' + x.id, { method: 'PUT', body: d }); closeSheet(); toast(r.envelope ? `Modifiée · imputée sur « ${r.envelope} »` : 'Dépense modifiée'); render(); });
   $('#delE').onclick = safe(async () => { if (await ask('Supprimer cette dépense ?', 'Les totaux seront recalculés.', 'Supprimer', true, 'trash', { label: x.note, amount: money(+x.amount) })) { await api('/expenses/' + x.id, { method: 'DELETE' }); closeSheet(); render(); } });
 }
 // attributs d'une ligne de dépense touchable (data-ee) : ouvre expenseForm
-const eeAttrs = (e, date = e.date) => `data-ee="${e.id}" data-amt="${e.amount}" data-note="${esc(e.note || '')}" data-date="${date}" data-cat="${e.category || ''}"${e.fixed_id && !e.envelope ? ' data-fixed="1"' : ''}`;
-const editExp = (e) => { const r = e.target.closest('[data-ee]'); if (!r) return false; const v = r.dataset; expenseForm({ id: v.ee, amount: v.amt, note: v.note, date: v.date, category: v.cat, fixed: !!v.fixed }); return true; };
+const eeAttrs = (e, date = e.date) => `data-ee="${e.id}" data-amt="${e.amount}" data-note="${esc(e.note || '')}" data-date="${date}" data-cat="${e.category || ''}" data-fid="${e.envelope ? e.fixed_id || '' : ''}"${e.fixed_id && !e.envelope ? ' data-fixed="1"' : ''}`;
+const editExp = (e) => { const r = e.target.closest('[data-ee]'); if (!r) return false; const v = r.dataset; expenseForm({ id: v.ee, amount: v.amt, note: v.note, date: v.date, category: v.cat, fid: v.fid, fixed: !!v.fixed }); return true; };
 
 const rowDetail = (el) => { const r = el.closest('.row'); return r ? { label: r.querySelector('.grow')?.childNodes[0]?.textContent?.trim(), amount: r.querySelector('.num')?.textContent?.trim() } : null; };
 const delToday = async (e) => {
@@ -360,6 +363,7 @@ const delToday = async (e) => {
 
 async function renderHome() {
   const d = await api('/dashboard?month=' + state.month);
+  state.fixed = d.fixed;
   const h = d.health, [lc, lt] = LEVEL[h.level];
   const pct = h.income ? Math.round((h.spent / h.income) * 100) : 100;
   const days = Array.from({ length: h.dim }, (_, i) => `${state.month}-${String(i + 1).padStart(2, '0')}`);
@@ -372,7 +376,7 @@ async function renderHome() {
     <form class="expq" id="quick" data-mode="exp">
       <input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" aria-label="Montant" required>
       <input name="note" placeholder="Description (café, taxi-be, repas…)" aria-label="Description" enterkeyhint="done">
-      ${catSelect()}
+      ${catSelect()}${fixSelect()}
       <input name="date" type="date" value="${today()}" max="${today()}" aria-label="Date" required>
       <button class="full">${icon('plus')} Ajouter la dépense</button>
     </form>
@@ -401,12 +405,13 @@ async function renderHome() {
 
 async function renderHomeDesk() {
   const [d, vs] = await Promise.all([api('/dashboard?month=' + state.month), api('/vehicles')]);
+  state.fixed = d.fixed;
   const h = d.health, [lc, lt] = LEVEL[h.level];
   const pct = h.income ? Math.round((h.spent / h.income) * 100) : 100;
   const days = Array.from({ length: h.dim }, (_, i) => `${state.month}-${String(i + 1).padStart(2, '0')}`);
   const max = Math.max(1, h.dailyBudget * 1.15, ...days.map((x) => d.byDay[x] || 0));
   $('#app').innerHTML = `<header class="dhead"><div><span class="eyebrow">${fmonth(state.month)} · jour ${h.elapsed}/${h.dim}</span><h1>Bilan</h1></div>
-      <form class="quick" id="quick"><input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" required><input name="note" placeholder="Description">${catSelect()}<input name="date" type="date" value="${today()}" max="${today()}" aria-label="Date" required><button aria-label="Ajouter">${icon('plus')}</button></form>
+      <form class="quick" id="quick"><input name="amount" type="number" inputmode="numeric" min="1" placeholder="Montant (Ar)" required><input name="note" placeholder="Description">${catSelect()}${fixSelect()}<input name="date" type="date" value="${today()}" max="${today()}" aria-label="Date" required><button aria-label="Ajouter">${icon('plus')}</button></form>
       ${monthPicker()}</header>
     <div class="strip">
       <div class="kpi big"><small>Disponible</small><b class="${h.left < 0 ? 'bad' : ''}">${money(h.left)}</b><span class="sub">revenu − dépensé − fixes à payer</span><span class="verdict ${lc}">${lt}</span></div>
@@ -441,6 +446,7 @@ const BTABS = [['inc', 'Revenus'], ['fix', 'Dépenses fixes'], ['exp', 'Dépense
 async function renderBudget() {
   const [inc, exp, d] = await Promise.all([api('/incomes?month=' + state.month), api('/expenses?month=' + state.month), api('/dashboard?month=' + state.month)]);
   const h = d.health, tab = state.btab || 'inc';
+  state.fixed = d.fixed;
   const monthly = inc.filter((i) => !i.once), once = inc.filter((i) => i.once);
   const cur = exp.filter((e) => !e.fixed_id), curTotal = cur.reduce((t, x) => t + x.amount, 0);
   const week = new Set(d.fixed.filter((f) => f.per === 'week').map((f) => f.id)), labels = Object.fromEntries(d.fixed.map((f) => [f.id, f.label]));
@@ -493,7 +499,7 @@ async function renderBudget() {
   on('#copyInc', safe(async () => { const r = await api('/incomes/copy', { body: { from: prevMonth(state.month), to: state.month } }); toast(`${r.copied} source(s) reprise(s)`); render(); }));
   on('#addFix', () => fixedForm());
   on('#cfg', safe(budgetConfig));
-  on('#addExp', () => sheet(`<form><h1>Dépense</h1>${numField('Montant', 'amount', 'required min="1"')}${field('Description', 'note', 'placeholder="Café, taxi-be, repas…"')}${field('Date', 'date', `type="date" value="${today()}" required`)}<div class="fld"><label>Catégorie</label>${catSelect()}</div><button class="full">Ajouter</button></form>`,
+  on('#addExp', () => sheet(`<form><h1>Dépense</h1>${numField('Montant', 'amount', 'required min="1"')}${field('Description', 'note', 'placeholder="Café, taxi-be, repas…"')}${field('Date', 'date', `type="date" value="${today()}" required`)}<div class="fld"><label>Catégorie</label>${catSelect()}</div>${state.fixed?.length ? `<div class="fld"><label>Payé sur</label>${fixSelect()}</div>` : ''}<button class="full">Ajouter</button></form>`,
     async (x) => { const r = await api('/expenses', { body: x }); closeSheet(); if (r.envelope) toast(`Imputé sur « ${r.envelope} » (dépense fixe, hors budget du jour)`); render(); }));
   $('#app').onclick = safe(async (e) => {
     const t = e.target.closest('[data-bt]'); if (t) { state.btab = t.dataset.bt; return render(); }
